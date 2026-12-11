@@ -21,7 +21,7 @@ cleanupVideo = function () {
 };
 for (const name of ['pause', 'waiting', 'ended'])
   nativeVideo.addEventListener(name, () => nativeAudioBridge?.suspend());
-nativeVideo.addEventListener('seeking', () => nativeAudioBridge?.seek(nativeVideo.currentTime));
+nativeVideo.addEventListener('seeking', () => nativeAudioBridge?.seek(video.currentTime));
 for (const name of ['playing', 'seeked'])
   nativeVideo.addEventListener(name, () => nativeAudioBridge?.resume());
 nativeVideo.addEventListener('ratechange', () => nativeAudioBridge?.restart());

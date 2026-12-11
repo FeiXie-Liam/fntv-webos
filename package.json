@@ -1,6 +1,6 @@
 {
   "name": "fntv-webos",
-  "version": "0.5.2",
+  "version": "0.5.5",
   "private": true,
   "description": "面向 LG webOS 电视与飞牛 NAS 用户的非官方飞牛影视客户端",
   "license": "MIT",

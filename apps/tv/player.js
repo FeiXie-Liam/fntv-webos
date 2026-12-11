@@ -11,22 +11,56 @@ let subtitleSize = Number(localStorage.getItem('fntv.subtitleSize') || 42);
 let autoNext = localStorage.getItem('fntv.autoNext') !== 'false';
 let nativeRateTimer = null;
 async function applyPlaybackRate(rate) {
+  const p = state.play,
+    target = video;
+  if (!p || !Number.isFinite(rate) || rate < 0.5 || rate > 2) return;
+  if (p.nativeRate?.mediaId === target.mediaId && p.nativeRate.rate === rate) return;
+  if (p.rateApplying?.rate === rate && p.rateApplying.target === target)
+    return p.rateApplying.promise;
+  const serial = (p.rateSerial = (p.rateSerial || 0) + 1);
   playbackRate = rate;
-  video.playbackRate = rate;
-  await new Promise((r) => setTimeout(r, 180));
-  if (!state.play || !video.mediaId || playbackRate !== rate) return;
-  const result = await new Promise((resolve) =>
-    webOS.service.request('luna://com.webos.media', {
-      method: 'setPlayRate',
-      parameters: { mediaId: video.mediaId, playRate: rate, audioOutput: true },
-      onComplete: resolve,
-    }),
-  );
-  log('nativeRate', { rate, audioOutput: true, returnValue: result.returnValue });
-  if (!result.returnValue) {
-    video.playbackRate = 1;
-    playbackRate = 1;
-    throw Error('电视未接受带声音的倍速：' + (result.errorText || ''));
+  if (target.playbackRate !== rate) target.playbackRate = rate;
+  if (p.decoder === 'software') return;
+  const promise = (async () => {
+    await new Promise((r) => setTimeout(r, 80));
+    if (state.play !== p || video !== target || p.rateSerial !== serial || !target.mediaId) return;
+    const mediaId = target.mediaId;
+    const result = await new Promise((resolve) => {
+      let settled = false;
+      const done = (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      };
+      const timer = setTimeout(() => done({ returnValue: false, errorText: '倍速切换超时' }), 1200);
+      try {
+        webOS.service.request('luna://com.webos.media', {
+          method: 'setPlayRate',
+          parameters: { mediaId, playRate: rate, audioOutput: true },
+          onSuccess: done,
+          onFailure: done,
+          onComplete: done,
+        });
+      } catch (error) {
+        done({ returnValue: false, errorText: error.message });
+      }
+    });
+    if (state.play !== p || video !== target || p.rateSerial !== serial) return;
+    log('nativeRate', { rate, audioOutput: true, returnValue: result.returnValue });
+    if (!result.returnValue) {
+      if (target.playbackRate !== 1) target.playbackRate = 1;
+      playbackRate = 1;
+      p.nativeRate = null;
+      throw Error('电视未接受带声音的倍速：' + (result.errorText || ''));
+    }
+    p.nativeRate = { mediaId, rate };
+  })();
+  p.rateApplying = { rate, promise, target };
+  try {
+    return await promise;
+  } finally {
+    if (p.rateApplying?.promise === promise) p.rateApplying = null;
   }
 }
 const dialog = document.createElement('div');
@@ -56,21 +90,64 @@ function panelActivity() {
   if (!dialog.hidden) panelTimer = setTimeout(closePanel, 5000);
 }
 function seekBy(delta) {
-  let duration = video.duration;
+  const duration = video.duration;
   if (!Number.isFinite(duration) || duration <= 0) return;
-  video.currentTime = Math.max(0, Math.min(duration - 0.2, video.currentTime + delta));
+  let preview = state.seekPreview;
+  if (!preview) {
+    const initial = state.seekOperation?.target ?? video.currentTime;
+    preview = state.seekPreview = {
+      target: initial,
+      initial,
+      wasPaused: state.seekOperation?.wasPaused ?? video.paused,
+    };
+    video.pause();
+  }
+  preview.target = Math.max(0, Math.min(duration - 0.2, preview.target + delta));
   hideControls();
+  const distance = preview.target - preview.initial;
   seekOverlay.textContent =
-    (delta < 0 ? '◀ −' : '＋ ▶ ') +
-    Math.abs(delta) +
+    (distance < 0 ? '◀ −' : '＋ ▶ ') +
+    Math.abs(Math.round(distance)) +
     ' 秒   ' +
-    clock(video.currentTime) +
+    clock(preview.target) +
     ' / ' +
     clock(duration);
+  $('#time').textContent = clock(preview.target) + ' / ' + clock(duration);
+  $('#progress').style.width = (preview.target / duration) * 100 + '%';
   seekOverlay.hidden = false;
   clearTimeout(seekTimer);
-  seekTimer = setTimeout(() => (seekOverlay.hidden = true), 1800);
-  log('remoteSeek', { delta, time: video.currentTime });
+  seekTimer = setTimeout(commitSeekPreview, 650);
+}
+let seekSequence = 0;
+async function commitSeekPreview() {
+  const preview = state.seekPreview;
+  if (!preview) return;
+  state.seekPreview = null;
+  clearTimeout(seekTimer);
+  const sequence = ++seekSequence,
+    targetVideo = video,
+    p = state.play;
+  state.seekOperation = { ...preview, sequence };
+  try {
+    if (typeof targetVideo.seekTo === 'function') await targetVideo.seekTo(preview.target);
+    else targetVideo.currentTime = preview.target;
+    if (sequence !== seekSequence || state.play !== p || video !== targetVideo) return;
+    if (!preview.wasPaused && !state.seekPreview) await targetVideo.play();
+    log('remoteSeek', { delta: preview.target - preview.initial, time: preview.target });
+  } catch (error) {
+    if (sequence === seekSequence) fail(error);
+  } finally {
+    if (sequence === seekSequence) {
+      state.seekOperation = null;
+      if (!state.seekPreview) seekTimer = setTimeout(() => (seekOverlay.hidden = true), 1200);
+    }
+  }
+}
+function cancelSeekPreview() {
+  seekSequence++;
+  clearTimeout(seekTimer);
+  state.seekPreview = null;
+  state.seekOperation = null;
 }
 function closePanel() {
   clearTimeout(panelTimer);
@@ -144,6 +221,7 @@ function mediaUrl(path) {
   );
 }
 function cleanupVideo() {
+  cancelSeekPreview();
   clearTimeout(loadTimer);
   clearTimeout(state.hudTimer);
   clearTimeout(seekTimer);
@@ -780,6 +858,11 @@ window.addEventListener(
       handled = [13, 27, 32, 37, 38, 39, 40, 19, 412, 413, 415, 417, 461].includes(k);
     if (!handled) return;
     e.stopImmediatePropagation();
+    if (state.seekPreview && [13, 32, 415].includes(k)) {
+      e.preventDefault();
+      commitSeekPreview();
+      return;
+    }
     if (!dialog.hidden) {
       panelActivity();
       if (k === 27 || k === 461) {
@@ -884,3 +967,14 @@ Object.assign(window.fntv, {
   modePanel,
   applyPlaybackRate,
 });
+window.addEventListener(
+  'keyup',
+  (event) => {
+    if (state.seekPreview && [37, 39, 412, 417].includes(event.keyCode)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      commitSeekPreview();
+    }
+  },
+  true,
+);

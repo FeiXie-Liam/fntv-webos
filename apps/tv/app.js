@@ -570,9 +570,9 @@ let video = $('#video');
   }),
 );
 video.addEventListener('timeupdate', () => {
-  $('#time').textContent = clock(video.currentTime) + ' / ' + clock(video.duration);
-  $('#progress').style.width =
-    (video.duration ? (video.currentTime / video.duration) * 100 : 0) + '%';
+  const time = state.seekPreview?.target ?? video.currentTime;
+  $('#time').textContent = clock(time) + ' / ' + clock(video.duration);
+  $('#progress').style.width = (video.duration ? (time / video.duration) * 100 : 0) + '%';
 });
 setInterval(() => {
   if (state.play && !video.paused) saveProgress();

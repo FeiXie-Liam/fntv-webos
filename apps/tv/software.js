@@ -1,5 +1,5 @@
 'use strict';
-// WebCodecs software H.264 + local demux + Web Audio. No server transcoding.
+// WebCodecs 软件优先解码 + 本地解封装 + Web Audio，不请求 NAS 转码。
 const nativeVideo = video;
 let softwarePlayback = null,
   decoderSwitchBusy = false;
@@ -7,8 +7,9 @@ function softwareSupport(p) {
   if (typeof VideoDecoder !== 'function' || typeof AudioDecoder !== 'function')
     return '电视系统未提供软件解码接口';
   if (isHdrVideo(p?.v)) return 'HDR 视频使用硬件解码';
-  if (!/^h264$/i.test(p?.v.codec_name || '')) return '当前片源编码不支持软件解码';
-  if (p.v.width > 1920 || p.v.height > 1080) return '软件解码暂支持 1080p 及以下 H.264';
+  if (!/^(h264|hevc|h265|vp9|av1)$/i.test(p?.v.codec_name || ''))
+    return '当前片源编码不支持软件解码';
+  if (p.v.width > 4096 || p.v.height > 2160) return '软件解码暂不支持超过 4K 的片源';
   return '';
 }
 class AudioTempo {
@@ -74,6 +75,7 @@ class SoftwarePlayback {
     this.audioTracks = [];
     this.tempoWorker = null;
     this.tickTimer = null;
+    this.frameLimit = p.v.width > 1920 || p.v.height > 1080 ? 3 : 8;
   }
   event(name) {
     if (!this.disposed) nativeVideo.dispatchEvent(new Event(name));
@@ -91,6 +93,9 @@ class SoftwarePlayback {
     this.restart(Math.max(0, Math.min(this.duration, value)), this.paused).catch((e) =>
       this.onError(e),
     );
+  }
+  seekTo(value) {
+    return this.restart(Math.max(0, Math.min(this.duration, value)), this.paused);
   }
   get playbackRate() {
     return this.rate;
@@ -115,8 +120,19 @@ class SoftwarePlayback {
     const track = await this.input.getPrimaryVideoTrack();
     if (this.disposed) throw Error('播放已取消');
     if (!track) throw Error('未找到视频轨道');
+    const config = await track.getDecoderConfig();
+    if (
+      !config ||
+      !(
+        await VideoDecoder.isConfigSupported({ ...config, hardwareAcceleration: 'prefer-software' })
+      ).supported
+    ) {
+      throw Error('当前电视未提供该编码与分辨率的软件解码能力');
+    }
+    if (this.disposed) throw Error('播放已取消');
     this.videoSink = new B.VideoSampleSink(track, { hardwareAcceleration: 'prefer-software' });
     const tracks = await this.input.getAudioTracks();
+    if (this.disposed) throw Error('播放已取消');
     if (!tracks.length) throw Error('未找到音轨');
     const selected = this.p.streams.audio_streams
       .filter((a) => a.media_guid === this.p.v.media_guid)
@@ -127,6 +143,7 @@ class SoftwarePlayback {
     this.audioSink = new B.AudioBufferSink(tracks[this.audioIndex]);
     this.ctx = new AudioContext();
     this.duration = await track.computeDuration();
+    if (this.disposed) throw Error('播放已取消');
     this.position = Math.max(0, Math.min(this.duration, start));
     const sample = await this.videoSink.getSample(this.position);
     if (this.disposed) {
@@ -155,7 +172,12 @@ class SoftwarePlayback {
     this.p.start = 0;
     this.event('loadedmetadata');
     this.event('canplay');
-    this.tickTimer = setInterval(() => this.tick(), 80);
+    const render = () => {
+      if (this.disposed) return;
+      this.tick();
+      this.tickTimer = requestAnimationFrame(render);
+    };
+    this.tickTimer = requestAnimationFrame(render);
     await this.play();
   }
   async selectAudio(i) {
@@ -200,6 +222,8 @@ class SoftwarePlayback {
     this.ended = false;
     this.paused = false;
     this.anchor = this.ctx.currentTime + 0.2;
+    this.playStarted = performance.now();
+    this.lastPaintedTime = this.position;
     this.startPumps();
     this.event('play');
     this.event('playing');
@@ -237,7 +261,7 @@ class SoftwarePlayback {
   }
   async pumpVideo(generation, iterator) {
     while (this.alive(generation)) {
-      while (this.frames.length >= 8 && this.alive(generation))
+      while (this.frames.length >= this.frameLimit && this.alive(generation))
         await new Promise((r) => setTimeout(r, 15));
       if (!this.alive(generation)) break;
       const { value: frame, done } = await iterator.next();
@@ -344,9 +368,14 @@ class SoftwarePlayback {
     if (frame) {
       try {
         frame.draw(this.paint, 0, 0, this.canvas.width, this.canvas.height);
+        this.lastPaintedTime = frame.timestamp;
       } finally {
         frame.close();
       }
+    }
+    if (performance.now() - this.playStarted > 2000 && time - this.lastPaintedTime > 0.6) {
+      this.onError(Error('当前电视软件解码跟不上播放速度'));
+      return;
     }
     this.event('timeupdate');
     if (time >= this.duration - 0.05) {
@@ -363,6 +392,8 @@ class SoftwarePlayback {
       p = this.p;
     notify('软件解码不可用，已恢复硬件解码：' + error.message);
     p.decoder = 'hardware';
+    playbackRate = 1;
+    localStorage.setItem('fntv.speed', '1');
     loadPlayback(position).catch(fail);
   }
   dispose() {
@@ -371,7 +402,7 @@ class SoftwarePlayback {
     this.disposed = true;
     this.wakeToken?.release().catch(() => {});
     this.wakeToken = null;
-    clearInterval(this.tickTimer);
+    cancelAnimationFrame(this.tickTimer);
     this.clearQueues();
     this.input?.dispose();
     this.ctx?.close().catch(() => {});
@@ -406,8 +437,14 @@ loadPlayback = async function (resume) {
   softwarePlayback = engine;
   video = engine;
   nativeVideo.style.visibility = 'hidden';
+  let startupTimer;
   try {
-    await engine.open(resume);
+    await Promise.race([
+      engine.open(resume),
+      new Promise((resolve, reject) => {
+        startupTimer = setTimeout(() => reject(Error('软件解码启动超时')), 4000);
+      }),
+    ]);
     if (state.play !== p || softwarePlayback !== engine) return;
     updatePlayingInfo();
     if (p.subtitleGuid !== '_no_display_') await loadSubtitle(p.subtitleGuid, true);
@@ -418,6 +455,8 @@ loadPlayback = async function (resume) {
     p.decoder = 'hardware';
     notify('软件解码无法启动，已恢复硬件解码：' + e.message);
     await loadHardwarePlayback(resume);
+  } finally {
+    clearTimeout(startupTimer);
   }
 };
 modePanel = function () {

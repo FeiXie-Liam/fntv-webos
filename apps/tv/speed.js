@@ -5,12 +5,7 @@ function updatePlayingInfo() {
   const p = state.play;
   if (!p) return;
   const v = p.v,
-    rate =
-      p.rateStatus === 'checking'
-        ? playbackRate + '×（验证中）'
-        : p.rateStatus === 'unsupported'
-          ? '1×（目标倍速未生效）'
-          : playbackRate + '×';
+    rate = playbackRate + '×';
   $('#playingInfo').textContent = [
     v.width + ' × ' + v.height,
     v.codec_name.toUpperCase(),
@@ -19,7 +14,7 @@ function updatePlayingInfo() {
     rate,
   ].join(' · ');
 }
-const requestNativeRate = applyPlaybackRate;
+let requestNativeRate = applyPlaybackRate;
 applyPlaybackRate = async function (rate) {
   const p = state.play;
   if (!p) return;
@@ -31,6 +26,10 @@ applyPlaybackRate = async function (rate) {
   clearTimeout(speedCheckTimer);
   await requestNativeRate(rate);
   if (state.play !== p || request !== speedRequest) return;
+  if (playbackRate !== rate) {
+    updatePlayingInfo();
+    return;
+  }
   p.rateStatus = rate === 1 ? 'confirmed' : 'checking';
   updatePlayingInfo();
   if (rate === 1) return;
@@ -52,7 +51,7 @@ applyPlaybackRate = async function (rate) {
       !video.seeking &&
       video.readyState >= 3 &&
       dt < 1.5 &&
-      delta >= 0 &&
+      delta > 0 &&
       delta < dt * 4;
     if (good && previousGood) {
       elapsed += dt;
@@ -70,22 +69,11 @@ applyPlaybackRate = async function (rate) {
         updatePlayingInfo();
         return;
       }
-      p.rateStatus = 'unsupported';
-      requestNativeRate(1)
-        .then(() => {
-          if (state.play === p && request === speedRequest) {
-            localStorage.setItem('fntv.speed', '1');
-            updatePlayingInfo();
-            notify('此播放路径未达到 ' + rate + '×，已恢复 1×');
-          }
-        })
-        .catch(fail);
+      p.rateStatus = 'unverified';
       return;
     }
     if (attempts >= 45) {
       p.rateStatus = 'unverified';
-      updatePlayingInfo();
-      notify('缓冲或暂停中，暂无法验证倍速');
       return;
     }
     speedCheckTimer = setTimeout(sample, 500);

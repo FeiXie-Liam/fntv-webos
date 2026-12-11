@@ -2,13 +2,16 @@
 
 // 解码与视频并行准备；暂停/缓冲只停输出，保留有界 PCM 缓存和正在读取的容器。
 class NativeAudioBridge {
-  constructor(p, start = 0) {
+  constructor(p, start = 0, clock = nativeVideo) {
+    this.video = clock;
     this.p = p;
     this.ctx = new AudioContext({ sampleRate: 48000 });
     this.sources = new Set();
     this.queue = [];
     this.generation = 0;
     this.outputEpoch = 0;
+    this.audioCursor = -Infinity;
+    this.clockReady = false;
     this.running = false;
     this.disposed = false;
     this.anchor = null;
@@ -36,6 +39,16 @@ class NativeAudioBridge {
   }
   stopOutput() {
     for (const source of this.sources) {
+      const timing = source.fntvTiming;
+      if (timing) {
+        if (this.ctx.currentTime >= timing.start)
+          this.audioCursor = Math.max(
+            this.audioCursor,
+            timing.mediaStart +
+              Math.min(timing.duration, this.ctx.currentTime - timing.start) * this.rate,
+          );
+        timing.cancelled = true;
+      }
       try {
         source.stop();
       } catch (e) {}
@@ -45,17 +58,20 @@ class NativeAudioBridge {
     this.outputEpoch++;
   }
   suspend() {
-    if (this.running) this.position = nativeVideo.currentTime;
+    if (this.running) this.position = this.video.currentTime;
     this.running = false;
     this.anchor = null;
+    this.clockReady = false;
     this.stopOutput();
   }
   resume() {
-    if (!this.alive() || nativeVideo.paused || nativeVideo.seeking || nativeVideo.readyState < 3)
+    if (!this.alive() || this.video.paused || this.video.seeking || this.video.readyState < 3)
       return;
     if (!this.running) {
       this.running = true;
-      this.position = nativeVideo.currentTime;
+      this.position = this.video.currentTime;
+      this.clockProbe = this.position;
+      this.clockReady = false;
       this.anchor = this.ctx.currentTime - this.position / this.rate;
       this.lastClockCheck = this.ctx.currentTime;
       this.ctx.resume().catch((e) => this.onError(e, this.generation));
@@ -86,8 +102,9 @@ class NativeAudioBridge {
     if (!this.alive()) return;
     this.suspend();
     this.position = Math.max(0, time);
+    this.audioCursor = -Infinity;
     // 首次加载原生播放器也会发 seeking，不能取消已经并行预读的同一个位置。
-    if (Math.abs(this.position - this.requestedPosition) < 0.05) return;
+    if (this.stats.frames === 0 && Math.abs(this.position - this.requestedPosition) < 0.05) return;
     const first = this.queue[0],
       last = this.queue[this.queue.length - 1];
     if (
@@ -102,15 +119,98 @@ class NativeAudioBridge {
     if (!this.alive()) return;
     if (this.rate !== playbackRate) {
       this.suspend();
-      this.prepare(nativeVideo.currentTime);
+      this.prepare(this.video.currentTime);
     }
     this.resume();
   }
-  async pump(generation, start) {
-    const opened = await openLocalAudioSamples(this.p, start, (source) => {
+  async openSamples(generation, start) {
+    const key = (this.p.v?.media_guid || '') + ':' + (this.p.audioGuid || '');
+    const frames =
+      this.p.rawAudioCache?.key === key
+        ? this.p.rawAudioCache.frames.filter(
+            (f) => f.timestamp + f.pcm.length / 2 / (f.sampleRate || 48000) > start - 0.05,
+          )
+        : [];
+    const end = frames.length
+      ? frames[frames.length - 1].timestamp +
+        frames[frames.length - 1].pcm.length / 2 / (frames[frames.length - 1].sampleRate || 48000)
+      : 0;
+    const register = (source) => {
       if (this.alive(generation)) this.input = source;
       else source.dispose();
-    });
+    };
+    if (!frames.length || frames[0].timestamp > start || end < start + 0.15)
+      return openLocalAudioSamples(this.p, start, register);
+    const owner = this,
+      input = {
+        closed: false,
+        child: null,
+        dispose() {
+          this.closed = true;
+          this.child?.dispose();
+        },
+      };
+    register(input);
+    async function* cachedSamples() {
+      for (const frame of frames) {
+        if (input.closed) return;
+        yield {
+          timestamp: frame.timestamp,
+          numberOfFrames: frame.pcm.length / 2,
+          numberOfChannels: 2,
+          sampleRate: frame.sampleRate || 48000,
+          copyTo(target) {
+            target.set(frame.pcm);
+          },
+          close() {},
+        };
+      }
+      if (input.closed) return;
+      const opened = await openLocalAudioSamples(owner.p, end, (source) => {
+        input.child = source;
+        if (input.closed) source.dispose();
+      });
+      try {
+        for await (const sample of opened.iterator) {
+          if (input.closed) {
+            sample.close();
+            return;
+          }
+          const sampleRate = sample.sampleRate || 48000;
+          const trim = Math.max(0, Math.ceil((end - sample.timestamp) * sampleRate));
+          if (trim >= sample.numberOfFrames) {
+            sample.close();
+            continue;
+          }
+          if (!trim) {
+            yield sample;
+            continue;
+          }
+          const channels = sample.numberOfChannels || 2,
+            pcm = new Float32Array(sample.numberOfFrames * channels),
+            timestamp = sample.timestamp + trim / sampleRate;
+          sample.copyTo(pcm, { planeIndex: 0, format: 'f32' });
+          sample.close();
+          const rest = pcm.subarray(trim * channels);
+          yield {
+            timestamp,
+            numberOfFrames: rest.length / channels,
+            numberOfChannels: channels,
+            sampleRate,
+            copyTo(target) {
+              target.set(rest);
+            },
+            close() {},
+          };
+        }
+      } finally {
+        opened.input.dispose();
+      }
+    }
+    return { input, iterator: cachedSamples(), reader: 'pcm-cache' };
+  }
+  async pump(generation, start) {
+    const opened = await this.openSamples(generation, start);
     if (!this.alive(generation)) {
       opened.input.dispose();
       return;
@@ -126,23 +226,56 @@ class NativeAudioBridge {
       }
       try {
         const count = sample.numberOfFrames;
+        const sampleRate = sample.sampleRate || 48000;
         let pcm = new Float32Array(count * 2),
           timestamp = sample.timestamp;
-        sample.copyTo(pcm, { planeIndex: 0, format: 'f32' });
+        const channels = sample.numberOfChannels || 2;
+        if (channels === 2) sample.copyTo(pcm, { planeIndex: 0, format: 'f32' });
+        else {
+          const input = new Float32Array(count * channels);
+          sample.copyTo(input, { planeIndex: 0, format: 'f32' });
+          for (let i = 0; i < count; i++) {
+            const at = i * channels;
+            const center = channels > 2 ? input[at + 2] * 0.707 : 0;
+            pcm[i * 2] = input[at] + center;
+            pcm[i * 2 + 1] = input[at + Math.min(1, channels - 1)] + center;
+            if (channels > 4) pcm[i * 2] += input[at + 4] * 0.5;
+            if (channels > 5) pcm[i * 2 + 1] += input[at + 5] * 0.5;
+          }
+        }
+        {
+          const key = (this.p.v?.media_guid || '') + ':' + (this.p.audioGuid || '');
+          let cache = this.p.rawAudioCache;
+          if (!cache || cache.key !== key) cache = this.p.rawAudioCache = { key, frames: [] };
+          if (
+            !cache.frames.length ||
+            timestamp > cache.frames[cache.frames.length - 1].timestamp + 0.001
+          )
+            cache.frames.push({ timestamp, pcm: pcm.slice(), sampleRate });
+          while (
+            cache.frames.length &&
+            cache.frames[0].timestamp +
+              cache.frames[0].pcm.length / 2 / (cache.frames[0].sampleRate || 48000) <
+              this.video.currentTime - 20
+          )
+            cache.frames.shift();
+          while (cache.frames.length > 1200) cache.frames.shift();
+        }
         if (this.rate !== 1) {
           if (!this.tempo) {
             this.tempo = new AudioTempo();
-            await this.tempo.init(48000, this.rate);
+            await this.tempo.init(sampleRate, this.rate);
             origin = timestamp;
           }
           pcm = await this.tempo.process(pcm);
-          timestamp = origin + (outputFrames * this.rate) / 48000;
+          timestamp = origin + (outputFrames * this.rate) / sampleRate;
           outputFrames += pcm.length / 2;
         }
         if (!this.alive(generation)) break;
         if (pcm.length) {
-          const duration = (pcm.length / 2 / 48000) * this.rate;
-          this.queue.push({ pcm, timestamp, duration, epoch: -1 });
+          const duration = (pcm.length / 2 / sampleRate) * this.rate;
+          this.queue.push({ pcm, timestamp, duration, sampleRate, epoch: -1 });
+          this.video.onAudioPrepared?.();
           if (this.stats.preparedMs === null) {
             this.stats.preparedMs = performance.now() - this.attachedAt;
             log('localAudioPrepared', {
@@ -152,10 +285,10 @@ class NativeAudioBridge {
             });
           }
           this.drain();
-          // 只预解码当前位置前方两秒，后台与暂停时同样有内存和网络上界。
+          // 预解码常用 ±15 秒跳转范围，暂停时同样以媒体时间限制内存和网络读取。
           while (
             this.alive(generation) &&
-            timestamp + duration > (this.running ? nativeVideo.currentTime : this.position) + 2
+            timestamp + duration > (this.running ? this.video.currentTime : this.position) + 20
           ) {
             await new Promise((resolve) => setTimeout(resolve, 20));
           }
@@ -168,11 +301,17 @@ class NativeAudioBridge {
   tick() {
     if (!this.alive()) return;
     if (this.running) {
-      if (nativeVideo.paused || nativeVideo.seeking) {
+      if (this.video.paused || this.video.seeking) {
         this.suspend();
         return;
       }
-      const time = nativeVideo.currentTime;
+      const time = this.video.currentTime;
+      if (!this.clockReady) {
+        if (time <= this.clockProbe + 0.005) return;
+        this.clockReady = true;
+        this.anchor = this.ctx.currentTime - time / this.rate;
+        this.lastClockCheck = this.ctx.currentTime;
+      }
       while (this.queue.length && this.queue[0].timestamp + this.queue[0].duration < time - 0.5)
         this.queue.shift();
       if (this.ctx.currentTime - this.lastClockCheck >= 0.5) {
@@ -190,22 +329,32 @@ class NativeAudioBridge {
     }
   }
   drain() {
-    if (!this.running || this.anchor === null || !this.alive() || this.ctx.state !== 'running')
+    if (
+      !this.running ||
+      !this.clockReady ||
+      this.anchor === null ||
+      !this.alive() ||
+      this.ctx.state !== 'running'
+    )
       return;
     for (const frame of this.queue) {
       if (frame.epoch === this.outputEpoch) continue;
-      if (frame.timestamp > nativeVideo.currentTime + 1.2) break;
+      if (frame.timestamp > this.video.currentTime + 1.2) break;
       frame.epoch = this.outputEpoch;
-      this.schedule(frame.pcm, frame.timestamp, this.generation);
+      this.schedule(frame.pcm, frame.timestamp, this.generation, frame.sampleRate);
     }
   }
-  schedule(samples, timestamp, generation) {
+  schedule(samples, timestamp, generation, sampleRate = 48000) {
     if (!samples.length || !this.running || !this.alive(generation)) return;
     const count = samples.length / 2;
     const when = this.anchor + timestamp / this.rate;
-    const skip = Math.max(0, Math.ceil((this.ctx.currentTime - when) * 48000));
+    const skip = Math.max(
+      0,
+      Math.ceil((this.ctx.currentTime - when) * sampleRate),
+      Math.ceil(((this.audioCursor - timestamp) / this.rate) * sampleRate),
+    );
     if (skip >= count) return;
-    const buffer = this.ctx.createBuffer(2, count, 48000);
+    const buffer = this.ctx.createBuffer(2, count, sampleRate);
     const left = buffer.getChannelData(0),
       right = buffer.getChannelData(1);
     let peak = 0;
@@ -219,11 +368,20 @@ class NativeAudioBridge {
     source.playbackRate.value = 1;
     source.connect(this.ctx.destination);
     this.sources.add(source);
+    const start = Math.max(this.ctx.currentTime, when);
+    source.fntvTiming = {
+      start,
+      mediaStart: timestamp + (skip / sampleRate) * this.rate,
+      duration: (count - skip) / sampleRate,
+      cancelled: false,
+    };
     source.onended = () => {
+      if (!source.fntvTiming.cancelled)
+        this.audioCursor = Math.max(this.audioCursor, timestamp + (count / sampleRate) * this.rate);
       this.sources.delete(source);
       source.disconnect();
     };
-    source.start(Math.max(this.ctx.currentTime, when), skip / 48000);
+    source.start(start, skip / sampleRate);
     this.stats.frames++;
     this.stats.samples += count - skip;
     this.stats.peak = Math.max(this.stats.peak, peak);
@@ -231,7 +389,7 @@ class NativeAudioBridge {
       this.stats.firstOutputMs = performance.now() - this.attachedAt;
       log('localAudioFirstOutput', {
         milliseconds: this.stats.firstOutputMs,
-        videoTime: nativeVideo.currentTime,
+        videoTime: this.video.currentTime,
         timestamp,
       });
     }
@@ -244,7 +402,11 @@ class NativeAudioBridge {
     this.generation++;
     this.cancelRead();
     this.queue = [];
-    nativeVideo.muted = false;
+    if (this.video.nativeRateMode) {
+      this.video.onError(error);
+      return;
+    }
+    this.video.muted = false;
     notify('音轨解码失败，请选择其他音轨：' + error.message);
   }
   dispose() {

@@ -38,7 +38,7 @@ export function ui() {
   ])
     evaluate(readFileSync(at(path), 'utf8'));
   const clock = FakeTimers.withGlobal(w).install({
-    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'],
   });
   return {
     dom,
