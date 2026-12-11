@@ -1,1 +1,11 @@
-{"id":"com.local.fntv.service","description":"Local media byte relay for FNTV","services":[{"name":"com.local.fntv.service","description":"Authenticated native media relay","commands":[{"name":"configure"},{"name":"status"},{"name":"clear"}]}]}
+{
+  "id": "com.local.fntv.service",
+  "description": "Local media byte relay for FNTV",
+  "services": [
+    {
+      "name": "com.local.fntv.service",
+      "description": "Authenticated native media relay",
+      "commands": [{ "name": "configure" }, { "name": "status" }, { "name": "clear" }]
+    }
+  ]
+}

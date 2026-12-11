@@ -20,3 +20,29 @@
 - 对符合条件的 1080p 及以下 SDR H.264 视频提供软件解码选项。
 
 HDR 当前固定为 1×；兼容音频输出立体声 PCM，不提供 DTS/TrueHD/Atmos 位流直通。起播和跳转后仍有声音延迟，**尚未实现 500 ms 内音画同步起播或跳转**。当前实机验证范围为 LG OLED42C5 / webOS SDK 10.2，不能据此保证所有 LG 型号和片源均兼容。
+
+## 安装到 LG 电视
+
+1. 在 LG 电视安装并打开 Developer Mode（开发者模式），使用 LG 开发者账户登录，开启开发者模式与 Key Server，按提示重启。
+2. 让电脑、电视与飞牛 NAS 位于可互访的网络中。在 [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop) 中添加电视，输入电视地址和开发者模式显示的配对信息。
+3. 从本项目 Releases 下载 `.ipk`，使用 Dev Manager 的安装按钮选择该文件。若自行构建，安装 `dist` 下的 IPK。
+4. 在电视打开“FNTV 电视”，填写自己的飞牛影视服务器地址、用户名与密码。例如 `http://nas.example.test:5666`；应用会自动按服务根地址连接，不必填写 `/v`。
+5. 使用方向键选择、确认键进入、返回键返回。开发者模式有有效期，请按 LG 提示续期；到期可能移除侧载应用。
+
+无需在 NAS 上额外启用 SSH 或安装转码服务。密码不持久保存，登录令牌保存在电视；退出账户可清除。
+
+## 开发与贡献
+
+使用 Node.js 24、pnpm 11.25.0 与 Git LFS。完整步骤见 [开发指南](docs/开发指南.md)，贡献方式见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm check
+pnpm verify:baseline
+pnpm build
+pnpm verify:artifacts
+```
+
+交付目录 `dist` 包含安装包、SHA-256 校验文件和构建记录。0.5.0 回退包由 Git LFS 保存在 `artifacts/baseline`。第三方组件、源码归档和许可证见 [第三方说明](THIRD_PARTY_NOTICES.md)。
+
+更多信息：[架构说明](docs/架构说明.md) · [测试说明](docs/测试说明.md) · [已知问题](docs/已知问题.md) · [发布流程](docs/发布流程.md) · [工程实践依据](docs/工程实践依据.md) · [获取帮助](SUPPORT.md)。

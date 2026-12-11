@@ -1,0 +1,27 @@
+name: 问题反馈
+description: 安装、遥控器交互、画面、声音或字幕出现问题
+title: '[问题] '
+body:
+  - type: textarea
+    id: environment
+    attributes:
+      label: 设备与版本
+      description: 电视型号、webOS 版本、应用版本、飞牛影视版本；不要填写账号或设备地址。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤、实际结果与预期结果
+    validations:
+      required: true
+  - type: textarea
+    id: media
+    attributes:
+      label: 片源与播放情况
+      description: 分辨率、HDR 类型、封装、视频和音频编码、字幕类型、硬解或软解；不要上传私人电影。
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏日志与补充信息
+      description: 删除令牌、签名、账号、NAS 地址和媒体路径。

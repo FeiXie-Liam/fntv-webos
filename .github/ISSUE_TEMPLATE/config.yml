@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全与隐私问题
+    url: https://github.com/FeiXie-Liam/fntv-webos/security/policy
+    about: 不要在公开 Issue 中发布漏洞细节或真实凭据

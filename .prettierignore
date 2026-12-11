@@ -1,0 +1,12 @@
+node_modules/
+work/
+outputs/
+build/
+dist/
+.cache/
+third_party/
+packages/audio-decoder/prebuilt/
+packages/audio-decoder/reference/
+artifacts/baseline/
+test/fixtures/
+pnpm-lock.yaml

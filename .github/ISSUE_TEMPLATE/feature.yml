@@ -1,0 +1,17 @@
+name: 功能建议
+description: 描述 LG 电视上的使用场景与期望体验
+title: '[建议] '
+body:
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 当前遇到的问题与使用场景
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的交互或功能
+      description: 可以附合法可分享的参考链接。
+    validations:
+      required: true

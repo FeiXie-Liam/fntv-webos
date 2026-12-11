@@ -1,53 +1,480 @@
 'use strict';
 // WebCodecs software H.264 + local demux + Web Audio. No server transcoding.
-const nativeVideo=video;
-let softwarePlayback=null,decoderSwitchBusy=false;
-function softwareSupport(p){if(typeof VideoDecoder!=='function'||typeof AudioDecoder!=='function')return '电视系统未提供软件解码接口';if(isHdrVideo(p?.v))return 'HDR 视频使用硬件解码';if(!/^h264$/i.test(p?.v.codec_name||''))return '当前片源编码不支持软件解码';if(p.v.width>1920||p.v.height>1080)return '软件解码暂支持 1080p 及以下 H.264';return ''}
+const nativeVideo = video;
+let softwarePlayback = null,
+  decoderSwitchBusy = false;
+function softwareSupport(p) {
+  if (typeof VideoDecoder !== 'function' || typeof AudioDecoder !== 'function')
+    return '电视系统未提供软件解码接口';
+  if (isHdrVideo(p?.v)) return 'HDR 视频使用硬件解码';
+  if (!/^h264$/i.test(p?.v.codec_name || '')) return '当前片源编码不支持软件解码';
+  if (p.v.width > 1920 || p.v.height > 1080) return '软件解码暂支持 1080p 及以下 H.264';
+  return '';
+}
 class AudioTempo {
-  constructor(){this.worker=new Worker('tempo-worker.js');this.pending=new Map();this.id=0;this.worker.onmessage=({data})=>{const promise=this.pending.get(data.id);if(!promise)return;this.pending.delete(data.id);if(data.error)promise.reject(Error(data.error));else promise.resolve(data.samples?new Float32Array(data.samples):null)};this.worker.onerror=e=>{for(const p of this.pending.values())p.reject(Error(e.message||'音频变速失败'));this.pending.clear()}}
-  call(data,transfer=[]){return new Promise((resolve,reject)=>{const id=++this.id;this.pending.set(id,{resolve,reject});this.worker.postMessage({...data,id},transfer)})}
-  init(sampleRate,tempo){return this.call({type:'init',sampleRate,tempo})}
-  process(samples){return this.call({type:'process',samples:samples.buffer},[samples.buffer])}
-  dispose(){this.worker.terminate();for(const p of this.pending.values())p.reject(Error('音频处理已取消'));this.pending.clear()}
+  constructor() {
+    this.worker = new Worker('tempo-worker.js');
+    this.pending = new Map();
+    this.id = 0;
+    this.worker.onmessage = ({ data }) => {
+      const promise = this.pending.get(data.id);
+      if (!promise) return;
+      this.pending.delete(data.id);
+      if (data.error) promise.reject(Error(data.error));
+      else promise.resolve(data.samples ? new Float32Array(data.samples) : null);
+    };
+    this.worker.onerror = (e) => {
+      for (const p of this.pending.values()) p.reject(Error(e.message || '音频变速失败'));
+      this.pending.clear();
+    };
+  }
+  call(data, transfer = []) {
+    return new Promise((resolve, reject) => {
+      const id = ++this.id;
+      this.pending.set(id, { resolve, reject });
+      this.worker.postMessage({ ...data, id }, transfer);
+    });
+  }
+  init(sampleRate, tempo) {
+    return this.call({ type: 'init', sampleRate, tempo });
+  }
+  process(samples) {
+    return this.call({ type: 'process', samples: samples.buffer }, [samples.buffer]);
+  }
+  dispose() {
+    this.worker.terminate();
+    for (const p of this.pending.values()) p.reject(Error('音频处理已取消'));
+    this.pending.clear();
+  }
 }
 class SoftwarePlayback {
-  constructor(p){this.p=p;this.input=null;this.ctx=null;this.canvas=document.createElement('canvas');this.canvas.id='softwareCanvas';this.canvas.width=p.v.width;this.canvas.height=p.v.height;this.paint=this.canvas.getContext('2d',{alpha:false});nativeVideo.after(this.canvas);this.paused=true;this.seeking=false;this.ended=false;this.readyState=0;this.videoWidth=p.v.width;this.videoHeight=p.v.height;this.duration=0;this.rate=playbackRate;this.position=0;this.generation=0;this.sources=new Set();this.frames=[];this.disposed=false;this.audioTracks=[];this.tempoWorker=null;this.tickTimer=null}
-  event(name){if(!this.disposed)nativeVideo.dispatchEvent(new Event(name))}
-  get currentTime(){return Math.min(this.duration,this.paused?this.position:Math.max(this.position,this.position+(this.ctx.currentTime-this.anchor)*this.rate))}
-  set currentTime(value){if(!Number.isFinite(value))return;this.restart(Math.max(0,Math.min(this.duration,value)),this.paused).catch(e=>this.onError(e))}
-  get playbackRate(){return this.rate}
-  set playbackRate(value){if(value===this.rate)return;const time=this.currentTime;this.rate=value;this.restart(time,this.paused).catch(e=>this.onError(e));this.event('ratechange')}
-  async open(start){const B=Mediabunny;this.input=new B.Input({source:new B.UrlSource(mediaUrl('/v/api/v1/media/range/'+this.p.v.media_guid),{maxCacheSize:8*1024*1024,parallelism:1,getRetryDelay:n=>n<2?1:null}),formats:B.ALL_FORMATS});const track=await this.input.getPrimaryVideoTrack();if(this.disposed)throw Error('播放已取消');if(!track)throw Error('未找到视频轨道');this.videoSink=new B.VideoSampleSink(track,{hardwareAcceleration:'prefer-software'});const tracks=await this.input.getAudioTracks();if(!tracks.length)throw Error('未找到音轨');const selected=this.p.streams.audio_streams.filter(a=>a.media_guid===this.p.v.media_guid).findIndex(a=>a.guid===this.p.audioGuid);this.audioIndex=Math.max(0,selected);this.audioInputTracks=tracks;
-    if(!await tracks[this.audioIndex].canDecode())throw Error('当前音轨不支持电视本地软件解码');this.audioSink=new B.AudioBufferSink(tracks[this.audioIndex]);this.ctx=new AudioContext();this.duration=await track.computeDuration();this.position=Math.max(0,Math.min(this.duration,start));const sample=await this.videoSink.getSample(this.position);if(this.disposed){sample?.close();throw Error('播放已取消')}if(!sample)throw Error('无法解码当前画面');try{sample.draw(this.paint,0,0,this.canvas.width,this.canvas.height)}finally{sample.close()}
-    this.audioTracks=tracks.map((t,i)=>{const entry={label:'音轨 '+(i+1),language:t.languageCode||''};Object.defineProperty(entry,'enabled',{get:()=>i===this.audioIndex,set:enabled=>{if(enabled&&i!==this.audioIndex)this.selectAudio(i).catch(e=>this.onError(e))}});return entry});this.readyState=3;this.p.loaded=true;this.p.failed=false;this.p.start=0;this.event('loadedmetadata');this.event('canplay');this.tickTimer=setInterval(()=>this.tick(),80);await this.play()}
-  async selectAudio(i){if(!await this.audioInputTracks[i].canDecode())throw Error('该音轨暂不支持软件解码');this.audioIndex=i;this.audioSink=new Mediabunny.AudioBufferSink(this.audioInputTracks[i]);this.p.audioGuid=this.p.streams.audio_streams.filter(a=>a.media_guid===this.p.v.media_guid)[i]?.guid||this.p.audioGuid;await this.restart(this.currentTime,this.paused)}
-  clearQueues(){this.generation++;this.tempoWorker?.dispose();this.tempoWorker=null;for(const source of this.sources){try{source.stop()}catch(e){}}this.sources.clear();this.frames.splice(0).forEach(frame=>frame.close());const vi=this.vi,ai=this.ai;this.vi=null;this.ai=null;vi?.return().catch(()=>{});ai?.return().catch(()=>{})}
-  pause(){if(this.paused)return;this.position=this.currentTime;this.paused=true;this.clearQueues();this.wakeToken=null;this.event('pause')}
-  async play(){if(this.disposed||!this.paused)return;await this.ctx.resume();if(this.disposed)return;this.ended=false;this.paused=false;this.anchor=this.ctx.currentTime+.2;this.startPumps();this.event('play');this.event('playing')}
-  async restart(position,paused){if(this.disposed)return;this.clearQueues();this.position=position;this.paused=true;this.ended=false;this.seeking=true;this.event('seeking');if(paused){const generation=this.generation;const frame=await this.videoSink.getSample(position);if(frame){if(generation===this.generation&&!this.disposed)frame.draw(this.paint,0,0,this.canvas.width,this.canvas.height);frame.close()}}else await this.play();this.seeking=false;this.event('seeked');this.event('timeupdate')}
-  startPumps(){const generation=this.generation;this.vi=this.videoSink.samples(this.position);this.ai=this.audioSink.buffers(this.position);this.pumpVideo(generation,this.vi).catch(e=>this.onError(e,generation));this.pumpAudio(generation,this.ai).catch(e=>this.onError(e,generation))}
-  alive(generation){return !this.disposed&&!this.paused&&this.generation===generation}
-  async pumpVideo(generation,iterator){while(this.alive(generation)){while(this.frames.length>=8&&this.alive(generation))await new Promise(r=>setTimeout(r,15));if(!this.alive(generation))break;const {value:frame,done}=await iterator.next();if(done)break;if(!this.alive(generation)){frame.close();break}this.frames.push(frame)}}
-  async pumpAudio(generation,iterator){let tempo=null,outputFrames=0,sampleRate=0,inputFrames=0;const origin=this.position;const schedule=(buffer,offset=0)=>{const when=this.anchor+outputFrames/buffer.sampleRate;outputFrames+=buffer.duration*buffer.sampleRate;const late=Math.max(0,this.ctx.currentTime-when),skip=offset+late;if(skip>=buffer.duration)return;const source=this.ctx.createBufferSource();source.buffer=buffer;source.playbackRate.value=1;source.connect(this.ctx.destination);this.sources.add(source);source.onended=()=>{this.sources.delete(source);source.disconnect()};source.start(Math.max(this.ctx.currentTime,when),skip)};
-    const output=async samples=>{if(!samples.length||!this.alive(generation))return;const count=samples.length/2,buffer=this.ctx.createBuffer(2,count,sampleRate),left=buffer.getChannelData(0),right=buffer.getChannelData(1);for(let i=0;i<count;i++){left[i]=samples[i*2];right[i]=samples[i*2+1]}schedule(buffer)};
-    while(this.alive(generation)){const {value,done}=await iterator.next();if(done)break;while(value.timestamp>this.currentTime+.9&&this.alive(generation))await new Promise(r=>setTimeout(r,20));if(!this.alive(generation))break;const buffer=value.buffer;sampleRate=buffer.sampleRate;const trim=Math.max(0,Math.min(buffer.length,Math.ceil((origin-value.timestamp)*sampleRate))),count=buffer.length-trim;if(!count)continue;inputFrames+=count;
-      if(this.rate===1){if(trim===0)schedule(buffer);else{const sliced=this.ctx.createBuffer(buffer.numberOfChannels,count,sampleRate);for(let ch=0;ch<buffer.numberOfChannels;ch++)sliced.copyToChannel(buffer.getChannelData(ch).subarray(trim),ch);schedule(sliced)}continue}
-      if(!tempo){tempo=new AudioTempo();this.tempoWorker=tempo;await tempo.init(sampleRate,this.rate)}
-      const stereo=new Float32Array(count*2),left=buffer.getChannelData(0),right=buffer.getChannelData(Math.min(1,buffer.numberOfChannels-1));for(let i=0;i<count;i++){stereo[i*2]=left[trim+i];stereo[i*2+1]=right[trim+i]}
+  constructor(p) {
+    this.p = p;
+    this.input = null;
+    this.ctx = null;
+    this.canvas = document.createElement('canvas');
+    this.canvas.id = 'softwareCanvas';
+    this.canvas.width = p.v.width;
+    this.canvas.height = p.v.height;
+    this.paint = this.canvas.getContext('2d', { alpha: false });
+    nativeVideo.after(this.canvas);
+    this.paused = true;
+    this.seeking = false;
+    this.ended = false;
+    this.readyState = 0;
+    this.videoWidth = p.v.width;
+    this.videoHeight = p.v.height;
+    this.duration = 0;
+    this.rate = playbackRate;
+    this.position = 0;
+    this.generation = 0;
+    this.sources = new Set();
+    this.frames = [];
+    this.disposed = false;
+    this.audioTracks = [];
+    this.tempoWorker = null;
+    this.tickTimer = null;
+  }
+  event(name) {
+    if (!this.disposed) nativeVideo.dispatchEvent(new Event(name));
+  }
+  get currentTime() {
+    return Math.min(
+      this.duration,
+      this.paused
+        ? this.position
+        : Math.max(this.position, this.position + (this.ctx.currentTime - this.anchor) * this.rate),
+    );
+  }
+  set currentTime(value) {
+    if (!Number.isFinite(value)) return;
+    this.restart(Math.max(0, Math.min(this.duration, value)), this.paused).catch((e) =>
+      this.onError(e),
+    );
+  }
+  get playbackRate() {
+    return this.rate;
+  }
+  set playbackRate(value) {
+    if (value === this.rate) return;
+    const time = this.currentTime;
+    this.rate = value;
+    this.restart(time, this.paused).catch((e) => this.onError(e));
+    this.event('ratechange');
+  }
+  async open(start) {
+    const B = Mediabunny;
+    this.input = new B.Input({
+      source: new B.UrlSource(mediaUrl('/v/api/v1/media/range/' + this.p.v.media_guid), {
+        maxCacheSize: 8 * 1024 * 1024,
+        parallelism: 1,
+        getRetryDelay: (n) => (n < 2 ? 1 : null),
+      }),
+      formats: B.ALL_FORMATS,
+    });
+    const track = await this.input.getPrimaryVideoTrack();
+    if (this.disposed) throw Error('播放已取消');
+    if (!track) throw Error('未找到视频轨道');
+    this.videoSink = new B.VideoSampleSink(track, { hardwareAcceleration: 'prefer-software' });
+    const tracks = await this.input.getAudioTracks();
+    if (!tracks.length) throw Error('未找到音轨');
+    const selected = this.p.streams.audio_streams
+      .filter((a) => a.media_guid === this.p.v.media_guid)
+      .findIndex((a) => a.guid === this.p.audioGuid);
+    this.audioIndex = Math.max(0, selected);
+    this.audioInputTracks = tracks;
+    if (!(await tracks[this.audioIndex].canDecode())) throw Error('当前音轨不支持电视本地软件解码');
+    this.audioSink = new B.AudioBufferSink(tracks[this.audioIndex]);
+    this.ctx = new AudioContext();
+    this.duration = await track.computeDuration();
+    this.position = Math.max(0, Math.min(this.duration, start));
+    const sample = await this.videoSink.getSample(this.position);
+    if (this.disposed) {
+      sample?.close();
+      throw Error('播放已取消');
+    }
+    if (!sample) throw Error('无法解码当前画面');
+    try {
+      sample.draw(this.paint, 0, 0, this.canvas.width, this.canvas.height);
+    } finally {
+      sample.close();
+    }
+    this.audioTracks = tracks.map((t, i) => {
+      const entry = { label: '音轨 ' + (i + 1), language: t.languageCode || '' };
+      Object.defineProperty(entry, 'enabled', {
+        get: () => i === this.audioIndex,
+        set: (enabled) => {
+          if (enabled && i !== this.audioIndex) this.selectAudio(i).catch((e) => this.onError(e));
+        },
+      });
+      return entry;
+    });
+    this.readyState = 3;
+    this.p.loaded = true;
+    this.p.failed = false;
+    this.p.start = 0;
+    this.event('loadedmetadata');
+    this.event('canplay');
+    this.tickTimer = setInterval(() => this.tick(), 80);
+    await this.play();
+  }
+  async selectAudio(i) {
+    if (!(await this.audioInputTracks[i].canDecode())) throw Error('该音轨暂不支持软件解码');
+    this.audioIndex = i;
+    this.audioSink = new Mediabunny.AudioBufferSink(this.audioInputTracks[i]);
+    this.p.audioGuid =
+      this.p.streams.audio_streams.filter((a) => a.media_guid === this.p.v.media_guid)[i]?.guid ||
+      this.p.audioGuid;
+    await this.restart(this.currentTime, this.paused);
+  }
+  clearQueues() {
+    this.generation++;
+    this.tempoWorker?.dispose();
+    this.tempoWorker = null;
+    for (const source of this.sources) {
+      try {
+        source.stop();
+      } catch (e) {}
+    }
+    this.sources.clear();
+    this.frames.splice(0).forEach((frame) => frame.close());
+    const vi = this.vi,
+      ai = this.ai;
+    this.vi = null;
+    this.ai = null;
+    vi?.return().catch(() => {});
+    ai?.return().catch(() => {});
+  }
+  pause() {
+    if (this.paused) return;
+    this.position = this.currentTime;
+    this.paused = true;
+    this.clearQueues();
+    this.wakeToken = null;
+    this.event('pause');
+  }
+  async play() {
+    if (this.disposed || !this.paused) return;
+    await this.ctx.resume();
+    if (this.disposed) return;
+    this.ended = false;
+    this.paused = false;
+    this.anchor = this.ctx.currentTime + 0.2;
+    this.startPumps();
+    this.event('play');
+    this.event('playing');
+  }
+  async restart(position, paused) {
+    if (this.disposed) return;
+    this.clearQueues();
+    this.position = position;
+    this.paused = true;
+    this.ended = false;
+    this.seeking = true;
+    this.event('seeking');
+    if (paused) {
+      const generation = this.generation;
+      const frame = await this.videoSink.getSample(position);
+      if (frame) {
+        if (generation === this.generation && !this.disposed)
+          frame.draw(this.paint, 0, 0, this.canvas.width, this.canvas.height);
+        frame.close();
+      }
+    } else await this.play();
+    this.seeking = false;
+    this.event('seeked');
+    this.event('timeupdate');
+  }
+  startPumps() {
+    const generation = this.generation;
+    this.vi = this.videoSink.samples(this.position);
+    this.ai = this.audioSink.buffers(this.position);
+    this.pumpVideo(generation, this.vi).catch((e) => this.onError(e, generation));
+    this.pumpAudio(generation, this.ai).catch((e) => this.onError(e, generation));
+  }
+  alive(generation) {
+    return !this.disposed && !this.paused && this.generation === generation;
+  }
+  async pumpVideo(generation, iterator) {
+    while (this.alive(generation)) {
+      while (this.frames.length >= 8 && this.alive(generation))
+        await new Promise((r) => setTimeout(r, 15));
+      if (!this.alive(generation)) break;
+      const { value: frame, done } = await iterator.next();
+      if (done) break;
+      if (!this.alive(generation)) {
+        frame.close();
+        break;
+      }
+      this.frames.push(frame);
+    }
+  }
+  async pumpAudio(generation, iterator) {
+    let tempo = null,
+      outputFrames = 0,
+      sampleRate = 0,
+      inputFrames = 0;
+    const origin = this.position;
+    const schedule = (buffer, offset = 0) => {
+      const when = this.anchor + outputFrames / buffer.sampleRate;
+      outputFrames += buffer.duration * buffer.sampleRate;
+      const late = Math.max(0, this.ctx.currentTime - when),
+        skip = offset + late;
+      if (skip >= buffer.duration) return;
+      const source = this.ctx.createBufferSource();
+      source.buffer = buffer;
+      source.playbackRate.value = 1;
+      source.connect(this.ctx.destination);
+      this.sources.add(source);
+      source.onended = () => {
+        this.sources.delete(source);
+        source.disconnect();
+      };
+      source.start(Math.max(this.ctx.currentTime, when), skip);
+    };
+    const output = async (samples) => {
+      if (!samples.length || !this.alive(generation)) return;
+      const count = samples.length / 2,
+        buffer = this.ctx.createBuffer(2, count, sampleRate),
+        left = buffer.getChannelData(0),
+        right = buffer.getChannelData(1);
+      for (let i = 0; i < count; i++) {
+        left[i] = samples[i * 2];
+        right[i] = samples[i * 2 + 1];
+      }
+      schedule(buffer);
+    };
+    while (this.alive(generation)) {
+      const { value, done } = await iterator.next();
+      if (done) break;
+      while (value.timestamp > this.currentTime + 0.9 && this.alive(generation))
+        await new Promise((r) => setTimeout(r, 20));
+      if (!this.alive(generation)) break;
+      const buffer = value.buffer;
+      sampleRate = buffer.sampleRate;
+      const trim = Math.max(
+          0,
+          Math.min(buffer.length, Math.ceil((origin - value.timestamp) * sampleRate)),
+        ),
+        count = buffer.length - trim;
+      if (!count) continue;
+      inputFrames += count;
+      if (this.rate === 1) {
+        if (trim === 0) schedule(buffer);
+        else {
+          const sliced = this.ctx.createBuffer(buffer.numberOfChannels, count, sampleRate);
+          for (let ch = 0; ch < buffer.numberOfChannels; ch++)
+            sliced.copyToChannel(buffer.getChannelData(ch).subarray(trim), ch);
+          schedule(sliced);
+        }
+        continue;
+      }
+      if (!tempo) {
+        tempo = new AudioTempo();
+        this.tempoWorker = tempo;
+        await tempo.init(sampleRate, this.rate);
+      }
+      const stereo = new Float32Array(count * 2),
+        left = buffer.getChannelData(0),
+        right = buffer.getChannelData(Math.min(1, buffer.numberOfChannels - 1));
+      for (let i = 0; i < count; i++) {
+        stereo[i * 2] = left[trim + i];
+        stereo[i * 2 + 1] = right[trim + i];
+      }
       await output(await tempo.process(stereo));
     }
-    if(tempo&&this.alive(generation)){const remainder=Math.max(0,Math.round(inputFrames/this.rate)-outputFrames);if(remainder){const tail=await tempo.process(new Float32Array(Math.ceil(sampleRate*.4)*2));await output(tail.subarray(0,remainder*2))}tempo.dispose();if(this.tempoWorker===tempo)this.tempoWorker=null}
+    if (tempo && this.alive(generation)) {
+      const remainder = Math.max(0, Math.round(inputFrames / this.rate) - outputFrames);
+      if (remainder) {
+        const tail = await tempo.process(new Float32Array(Math.ceil(sampleRate * 0.4) * 2));
+        await output(tail.subarray(0, remainder * 2));
+      }
+      tempo.dispose();
+      if (this.tempoWorker === tempo) this.tempoWorker = null;
+    }
   }
-  tick(){if(this.paused||this.disposed)return;const time=this.currentTime;let frame=null;while(this.frames.length&&this.frames[0].timestamp<=time){frame?.close();frame=this.frames.shift()}if(frame){try{frame.draw(this.paint,0,0,this.canvas.width,this.canvas.height)}finally{frame.close()}}this.event('timeupdate');if(time>=this.duration-.05){this.pause();this.position=this.duration;this.ended=true;this.event('ended')}}
-  onError(error,generation=this.generation){if(this.disposed||generation!==this.generation)return;log('softwareError',error.message);const position=this.currentTime,p=this.p;notify('软件解码不可用，已恢复硬件解码：'+error.message);p.decoder='hardware';loadPlayback(position).catch(fail)}
-  dispose(){if(this.disposed)return;this.paused=true;this.disposed=true;this.wakeToken?.release().catch(()=>{});this.wakeToken=null;clearInterval(this.tickTimer);this.clearQueues();this.input?.dispose();this.ctx?.close().catch(()=>{});this.canvas.remove()}
+  tick() {
+    if (this.paused || this.disposed) return;
+    const time = this.currentTime;
+    let frame = null;
+    while (this.frames.length && this.frames[0].timestamp <= time) {
+      frame?.close();
+      frame = this.frames.shift();
+    }
+    if (frame) {
+      try {
+        frame.draw(this.paint, 0, 0, this.canvas.width, this.canvas.height);
+      } finally {
+        frame.close();
+      }
+    }
+    this.event('timeupdate');
+    if (time >= this.duration - 0.05) {
+      this.pause();
+      this.position = this.duration;
+      this.ended = true;
+      this.event('ended');
+    }
+  }
+  onError(error, generation = this.generation) {
+    if (this.disposed || generation !== this.generation) return;
+    log('softwareError', error.message);
+    const position = this.currentTime,
+      p = this.p;
+    notify('软件解码不可用，已恢复硬件解码：' + error.message);
+    p.decoder = 'hardware';
+    loadPlayback(position).catch(fail);
+  }
+  dispose() {
+    if (this.disposed) return;
+    this.paused = true;
+    this.disposed = true;
+    this.wakeToken?.release().catch(() => {});
+    this.wakeToken = null;
+    clearInterval(this.tickTimer);
+    this.clearQueues();
+    this.input?.dispose();
+    this.ctx?.close().catch(() => {});
+    this.canvas.remove();
+  }
 }
-const cleanupBeforeSoftware=cleanupVideo;
-cleanupVideo=function(){softwarePlayback?.dispose();softwarePlayback=null;video=nativeVideo;nativeVideo.style.visibility='';cleanupBeforeSoftware()};
-const loadHardwarePlayback=loadPlayback;
-loadPlayback=async function(resume){const p=state.play;if(!p)return;if(p.decoder!=='software')return loadHardwarePlayback(resume);const reason=softwareSupport(p);if(reason)throw Error(reason);cleanupVideo();const generation=state.generation;await configureRelay();if(generation!==state.generation||state.play!==p)return;p.subtitleGuid=preferredSubtitle(p);p.playLink='/v/api/v1/media/range/'+p.v.media_guid;p.transport='direct';p.loaded=false;$('#playerMessage').textContent='正在启动软件解码…';const engine=new SoftwarePlayback(p);softwarePlayback=engine;video=engine;nativeVideo.style.visibility='hidden';try{await engine.open(resume);if(state.play!==p||softwarePlayback!==engine)return;updatePlayingInfo();if(p.subtitleGuid!=='_no_display_')await loadSubtitle(p.subtitleGuid,true);log('softwareStarted',{codec:p.v.codec_name,width:p.v.width,height:p.v.height})}catch(e){if(engine.disposed||state.play!==p)return;cleanupVideo();p.decoder='hardware';notify('软件解码无法启动，已恢复硬件解码：'+e.message);await loadHardwarePlayback(resume)}};
-modePanel=function(){const p=state.play,current=p.decoder==='software'?'software':'hardware',reason=softwareSupport(p);panel('解码方式','<button class="choice" data-decoder="hardware" role="radio" aria-checked="'+(current==='hardware')+'">硬件解码'+(current==='hardware'?' ✓':'')+'</button><button class="choice" data-decoder="software" role="radio" aria-checked="'+(current==='software')+'" '+(reason?'disabled':'')+'>软件解码'+(current==='software'?' ✓':'')+(reason?' · '+esc(reason):'')+'</button><p class="help">'+(reason?'':'软件解码由电视 CPU 处理，性能和画质处理效果可能与硬件解码不同。')+'</p>');dialog.querySelectorAll('[data-decoder]').forEach(b=>b.onclick=async()=>{if(decoderSwitchBusy)return;const decoder=b.dataset.decoder;if(decoder===current){closePanel();return}decoderSwitchBusy=true;const position=video.currentTime,paused=video.paused;clearTimeout(panelTimer);try{await saveProgress();p.decoder=decoder;closePanel();await loadPlayback(position);if(paused)video.pause();updatePlayingInfo()}catch(e){fail(e)}finally{decoderSwitchBusy=false}})};
-$('#mode').onclick=()=>modePanel();
-Object.assign(window.fntv,{modePanel,loadPlayback,softwareSupport});
+const cleanupBeforeSoftware = cleanupVideo;
+cleanupVideo = function () {
+  softwarePlayback?.dispose();
+  softwarePlayback = null;
+  video = nativeVideo;
+  nativeVideo.style.visibility = '';
+  cleanupBeforeSoftware();
+};
+const loadHardwarePlayback = loadPlayback;
+loadPlayback = async function (resume) {
+  const p = state.play;
+  if (!p) return;
+  if (p.decoder !== 'software') return loadHardwarePlayback(resume);
+  const reason = softwareSupport(p);
+  if (reason) throw Error(reason);
+  cleanupVideo();
+  const generation = state.generation;
+  await configureRelay();
+  if (generation !== state.generation || state.play !== p) return;
+  p.subtitleGuid = preferredSubtitle(p);
+  p.playLink = '/v/api/v1/media/range/' + p.v.media_guid;
+  p.transport = 'direct';
+  p.loaded = false;
+  $('#playerMessage').textContent = '正在启动软件解码…';
+  const engine = new SoftwarePlayback(p);
+  softwarePlayback = engine;
+  video = engine;
+  nativeVideo.style.visibility = 'hidden';
+  try {
+    await engine.open(resume);
+    if (state.play !== p || softwarePlayback !== engine) return;
+    updatePlayingInfo();
+    if (p.subtitleGuid !== '_no_display_') await loadSubtitle(p.subtitleGuid, true);
+    log('softwareStarted', { codec: p.v.codec_name, width: p.v.width, height: p.v.height });
+  } catch (e) {
+    if (engine.disposed || state.play !== p) return;
+    cleanupVideo();
+    p.decoder = 'hardware';
+    notify('软件解码无法启动，已恢复硬件解码：' + e.message);
+    await loadHardwarePlayback(resume);
+  }
+};
+modePanel = function () {
+  const p = state.play,
+    current = p.decoder === 'software' ? 'software' : 'hardware',
+    reason = softwareSupport(p);
+  panel(
+    '解码方式',
+    '<button class="choice" data-decoder="hardware" role="radio" aria-checked="' +
+      (current === 'hardware') +
+      '">硬件解码' +
+      (current === 'hardware' ? ' ✓' : '') +
+      '</button><button class="choice" data-decoder="software" role="radio" aria-checked="' +
+      (current === 'software') +
+      '" ' +
+      (reason ? 'disabled' : '') +
+      '>软件解码' +
+      (current === 'software' ? ' ✓' : '') +
+      (reason ? ' · ' + esc(reason) : '') +
+      '</button><p class="help">' +
+      (reason ? '' : '软件解码由电视 CPU 处理，性能和画质处理效果可能与硬件解码不同。') +
+      '</p>',
+  );
+  dialog.querySelectorAll('[data-decoder]').forEach(
+    (b) =>
+      (b.onclick = async () => {
+        if (decoderSwitchBusy) return;
+        const decoder = b.dataset.decoder;
+        if (decoder === current) {
+          closePanel();
+          return;
+        }
+        decoderSwitchBusy = true;
+        const position = video.currentTime,
+          paused = video.paused;
+        clearTimeout(panelTimer);
+        try {
+          await saveProgress();
+          p.decoder = decoder;
+          closePanel();
+          await loadPlayback(position);
+          if (paused) video.pause();
+          updatePlayingInfo();
+        } catch (e) {
+          fail(e);
+        } finally {
+          decoderSwitchBusy = false;
+        }
+      }),
+  );
+};
+$('#mode').onclick = () => modePanel();
+Object.assign(window.fntv, { modePanel, loadPlayback, softwareSupport });
 
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&state.play){video.pause();saveProgress()}});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && state.play) {
+    video.pause();
+    saveProgress();
+  }
+});

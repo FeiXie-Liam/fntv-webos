@@ -1,0 +1,150 @@
+{
+  "components": [
+    {
+      "name": "CryptoJS",
+      "version": "4.2.0",
+      "license": "MIT",
+      "url": "https://github.com/brix/crypto-js/tree/4.2.0"
+    },
+    {
+      "name": "webOSTV.js",
+      "version": "1.2.13",
+      "license": "Apache-2.0",
+      "url": "https://github.com/webOS-TV-app-samples/webOSTVJSLibrary/tree/90bd0dee3adb41fb2e12d703cc306259a89636b3/webOSTV_js/lib/webOSTVjs-1.2.13"
+    },
+    {
+      "name": "Mediabunny",
+      "version": "1.66.7",
+      "license": "MPL-2.0",
+      "url": "https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.7.tgz"
+    },
+    {
+      "name": "SoundTouchJS",
+      "version": "0.3.0",
+      "license": "LGPL-2.1",
+      "url": "https://registry.npmjs.org/soundtouchjs/-/soundtouchjs-0.3.0.tgz"
+    },
+    {
+      "name": "FFmpeg 音频 WASM",
+      "version": "7.1.4",
+      "license": "LGPL-2.1-or-later",
+      "url": "https://www.ffmpeg.org/releases/ffmpeg-7.1.4.tar.xz"
+    }
+  ],
+  "files": [
+    {
+      "source": "third_party/crypto-js/crypto-js.js",
+      "target": "build/tv/crypto-js.js",
+      "component": "CryptoJS",
+      "sha256": "ee02257ffbaf0a9b481c7039b0f3bb20c360c9674fe4be8b38ae709b2ea59bbe"
+    },
+    {
+      "source": "third_party/crypto-js/LICENSE.txt",
+      "target": "build/tv/LICENSE-CryptoJS.txt",
+      "component": "CryptoJS",
+      "sha256": "f729d14b7e1bf8adca0dcc38b93b929d14d53fcd5db56c3d1c9b2daa7aa69396"
+    },
+    {
+      "source": "third_party/webostv/webOSTV.js",
+      "target": "build/tv/webOSTV.js",
+      "component": "webOSTV.js",
+      "sha256": "2e83e028aef8651ef0b79b25a70c7ebc076a36781486a68623634bc0c2162670"
+    },
+    {
+      "source": "third_party/webostv/LICENSE-2.0.txt",
+      "target": "build/tv/LICENSE-webOSTV.txt",
+      "component": "webOSTV.js",
+      "sha256": "a8ad31b1c3f40dca5a84119351b8fa8ddc868edd77fad8a8ebf6d8f2d16fa4ae"
+    },
+    {
+      "source": "third_party/mediabunny/mediabunny.js",
+      "target": "build/tv/vendor/mediabunny.js",
+      "component": "Mediabunny",
+      "sha256": "c9720edbdb473344a569643de30ed9dc9eda947cd0faa9cf6025fa1123be08dc"
+    },
+    {
+      "source": "third_party/mediabunny/mediabunny-source.tgz",
+      "target": "build/tv/vendor/mediabunny-source.tgz",
+      "component": "Mediabunny",
+      "sha256": "4183287ab2c9b12bea6a90bc73f5aadf1602b09a19c558ae42df03c93cab14e2"
+    },
+    {
+      "source": "third_party/mediabunny/MEDIABUNNY-LICENSE.txt",
+      "target": "build/tv/vendor/MEDIABUNNY-LICENSE.txt",
+      "component": "Mediabunny",
+      "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
+    },
+    {
+      "source": "third_party/soundtouch/soundtouch.js",
+      "target": "build/tv/vendor/soundtouch.js",
+      "component": "SoundTouchJS",
+      "sha256": "169fde9e139493c9892d3ba493cbe9917652da412ee229c21ece9b037dcf224e"
+    },
+    {
+      "source": "third_party/soundtouch/soundtouch-source.tgz",
+      "target": "build/tv/vendor/soundtouch-source.tgz",
+      "component": "SoundTouchJS",
+      "sha256": "2cb2e836386c0df7fde834093c2b4c2361f8f25647f228591ef8c8a6ec0410ea"
+    },
+    {
+      "source": "third_party/soundtouch/SOUNDTOUCH-LICENSE.txt",
+      "target": "build/tv/vendor/SOUNDTOUCH-LICENSE.txt",
+      "component": "SoundTouchJS",
+      "sha256": "a1a33180d02960ab1c5de36cf20b1a2f0fe9888d83826ad263da5db52f1b183b"
+    },
+    {
+      "source": "third_party/ffmpeg/LICENSE.txt",
+      "target": "build/tv/vendor/audio-decoder/LICENSE.txt",
+      "component": "FFmpeg 音频 WASM",
+      "sha256": "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30"
+    },
+    {
+      "source": "third_party/ffmpeg/ffmpeg-7.1.4.tar.xz",
+      "target": "build/tv/vendor/audio-decoder/source/ffmpeg-7.1.4.tar.xz",
+      "component": "FFmpeg 音频 WASM",
+      "sha256": "71f4aac3573ed9060489cb62526a6c7dda815ae10993789611acd7be9fa9fbf4"
+    },
+    {
+      "source": "packages/audio-decoder/prebuilt/audio-decoder.js",
+      "target": "build/tv/vendor/audio-decoder/audio-decoder.js",
+      "component": "FFmpeg 音频 WASM",
+      "sha256": "1ee145ab7f538ae7e876166ff017ec5f57cf952a9ddfb14bdc611904f8b444d9"
+    },
+    {
+      "source": "packages/audio-decoder/prebuilt/audio-decoder.wasm",
+      "target": "build/tv/vendor/audio-decoder/audio-decoder.wasm",
+      "component": "FFmpeg 音频 WASM",
+      "sha256": "a95a8ad9d4e3387baa7ed42512b9e9590a8d30577501cc322d4652b2efa65d53"
+    },
+    {
+      "source": "packages/audio-decoder/src/build.sh",
+      "target": "build/tv/vendor/audio-decoder/source/build.sh",
+      "component": "FFmpeg 音频 WASM",
+      "sha256": "8e7f61f306321e2f084ed31c299d72dd4cd05fb736b23f09f903c92cffeb65ea"
+    },
+    {
+      "source": "packages/audio-decoder/src/decoder.c",
+      "target": "build/tv/vendor/audio-decoder/source/decoder.c",
+      "component": "FFmpeg 音频 WASM",
+      "sha256": "4487af1f2bfbf43aaf5fbe7f4a3781edca2ed5940c2f40c71d8c8f7bb78b1df4"
+    },
+    {
+      "source": "packages/audio-decoder/reference/config.h",
+      "target": "build/tv/vendor/audio-decoder/source/config.h",
+      "component": "FFmpeg 音频 WASM",
+      "sha256": "42a14f2d9ec74d2729874d0de297102af6fb2d549099a55bfeaa9bf4c8acf241"
+    },
+    {
+      "source": "packages/audio-decoder/reference/config_components.h",
+      "target": "build/tv/vendor/audio-decoder/source/config_components.h",
+      "component": "FFmpeg 音频 WASM",
+      "sha256": "bce09eb2144e21950487e8bf3d32384729ca87c58b641fc16c83759923df7a08"
+    },
+    {
+      "source": "packages/audio-decoder/README.md",
+      "target": "build/tv/vendor/audio-decoder/README.md",
+      "component": "FFmpeg 音频 WASM",
+      "sha256": "fc5bf54e0d640519a9bbf302b855cfd9710c75390fb6da226f1b03af53339a3c"
+    }
+  ]
+}
