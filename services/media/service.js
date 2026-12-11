@@ -268,7 +268,7 @@ service.register('status', (m) =>
     requests,
     audioBytes,
     audioRequests,
-    build: '0.5.2',
+    build: '0.7.0',
   }),
 );
 service.register('clear', (m) => {
