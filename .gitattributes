@@ -1,6 +1,5 @@
 * text=auto eol=lf
 *.png binary
-*.ipk filter=lfs diff=lfs merge=lfs -text
 *.wasm filter=lfs diff=lfs merge=lfs -text
 *.tgz filter=lfs diff=lfs merge=lfs -text
 *.tar.xz filter=lfs diff=lfs merge=lfs -text
@@ -10,5 +9,4 @@ apps/tv/vendor/** linguist-vendored=true
 packages/audio-decoder/prebuilt/** linguist-vendored=true
 packages/audio-decoder/prebuilt/** -text
 packages/audio-decoder/reference/** -text
-artifacts/** linguist-generated=true
 test/fixtures/** linguist-generated=true

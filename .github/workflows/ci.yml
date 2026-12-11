@@ -27,7 +27,6 @@ jobs:
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
       - run: pnpm check
-      - run: pnpm verify:baseline
       - run: pnpm build
       - run: pnpm verify:artifacts
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

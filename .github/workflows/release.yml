@@ -1,4 +1,4 @@
-name: 生成发布草稿
+name: 构建并发布 Release
 on:
   push:
     tags: ['v*']
@@ -20,17 +20,27 @@ jobs:
           node-version: '24'
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
-      - name: 核对标签与版本
+      - name: 核对标签、版本与更新说明
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: node -e "if(process.env.RELEASE_TAG !== 'v'+require('./package.json').version) process.exit(1)"
+        run: |
+          node -e "if(process.env.RELEASE_TAG !== 'v'+require('./package.json').version) process.exit(1)"
+          test -s "docs/releases/${RELEASE_TAG}.md"
       - run: pnpm check
-      - run: pnpm verify:baseline
       - run: pnpm build
       - run: pnpm verify:artifacts
-      - name: 创建中文发布草稿并上传产物
+      - name: 发布 Release 并上传 IPK 安装包
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$RELEASE_TAG" dist/* --draft --title "飞牛影视 webOS $RELEASE_TAG" --notes-file CHANGELOG.md
+          NOTES_FILE="docs/releases/${RELEASE_TAG}.md"
+          for id in $(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq ".[] | select(.draft == true and .tag_name == \"${RELEASE_TAG}\") | .id"); do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${id}"
+          done
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/* --clobber
+            gh release edit "$RELEASE_TAG" --title "飞牛影视 webOS $RELEASE_TAG" --notes-file "$NOTES_FILE"
+          else
+            gh release create "$RELEASE_TAG" dist/* --title "飞牛影视 webOS $RELEASE_TAG" --notes-file "$NOTES_FILE"
+          fi

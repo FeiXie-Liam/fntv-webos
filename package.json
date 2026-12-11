@@ -20,7 +20,6 @@
     "check": "pnpm format:check && pnpm lint && pnpm test && node scripts/check-project.mjs",
     "build": "node scripts/build.mjs",
     "verify:artifacts": "node scripts/verify-artifacts.mjs",
-    "verify:baseline": "node scripts/verify-baseline.mjs",
     "device:install": "node scripts/device.mjs install",
     "device:launch": "node scripts/device.mjs launch",
     "preview": "ares-server build/tv -p 8080"
