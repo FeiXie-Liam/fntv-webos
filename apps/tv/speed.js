@@ -2,17 +2,34 @@
 let speedRequest = 0,
   speedCheckTimer = null;
 function updatePlayingInfo() {
-  const p = state.play;
-  if (!p) return;
-  const v = p.v,
-    rate = playbackRate + '×';
-  $('#playingInfo').textContent = [
-    v.width + ' × ' + v.height,
-    v.codec_name.toUpperCase(),
-    v.color_range_type || 'SDR',
-    p.decoder === 'software' ? '软件解码' : '硬件解码',
-    rate,
-  ].join(' · ');
+  const p = state.play,
+    el = $('#playingInfo');
+  if (!p || !el) return;
+  const v = p.v || {},
+    rate = playbackRate + '×',
+    pills = [];
+  if (v.width && v.height)
+    pills.push('<span class="specPill">' + esc(v.width + ' × ' + v.height) + '</span>');
+  if (v.codec_name)
+    pills.push('<span class="specPill">' + esc(v.codec_name.toUpperCase()) + '</span>');
+  pills.push(
+    '<span class="specPill' +
+      (typeof isHdrVideo === 'function' && isHdrVideo(v) ? ' isHdr' : '') +
+      '">' +
+      esc(v.color_range_type || 'SDR') +
+      '</span>',
+  );
+  pills.push(
+    '<span class="specPill">' + esc(p.decoder === 'software' ? '软件解码' : '硬件解码') + '</span>',
+  );
+  pills.push(
+    '<span class="specPill' +
+      (playbackRate !== 1 ? ' isAccent' : '') +
+      '">' +
+      esc(rate) +
+      '</span>',
+  );
+  el.innerHTML = pills.join(' ');
 }
 let requestNativeRate = applyPlaybackRate;
 applyPlaybackRate = async function (rate) {
@@ -79,21 +96,21 @@ applyPlaybackRate = async function (rate) {
 speedPanel = function () {
   panel(
     '播放速度',
-    [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
-      .map(
-        (s) =>
-          '<button class="choice" data-speed="' +
-          s +
-          '" role="radio" aria-checked="' +
-          (playbackRate === s) +
-          '" ' +
-          '' +
-          '>' +
-          (playbackRate === s ? '✓ ' : '') +
-          s +
-          '×</button>',
-      )
-      .join(''),
+    '<div class="panelSection"><p class="panelHint muted">选择播放倍速（支持 HDR 原画同步）</p>' +
+      [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
+        .map(
+          (s) =>
+            '<button class="choice" data-speed="' +
+            s +
+            '" role="radio" aria-checked="' +
+            (playbackRate === s) +
+            '">' +
+            (playbackRate === s ? '✓ ' : '') +
+            (s === 1 ? '1× · 原速' : s + '×') +
+            '</button>',
+        )
+        .join('') +
+      '</div>',
   );
   dialog.querySelectorAll('[data-speed]').forEach(
     (b) =>

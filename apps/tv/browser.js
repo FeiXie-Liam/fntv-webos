@@ -62,7 +62,9 @@ navbar = function () {
         r +
         '" class="' +
         (state.route === r ? 'active' : '') +
-        '">' +
+        '"' +
+        (state.route === r ? ' aria-current="page"' : '') +
+        '>' +
         t +
         '</button>',
     )
@@ -70,25 +72,86 @@ navbar = function () {
   document.querySelectorAll('[data-route]').forEach(
     (b) =>
       (b.onclick = () => {
-        remember();
-        route(b.dataset.route);
+        if (state.route !== b.dataset.route || state.container || state.item) {
+          remember();
+          route(b.dataset.route);
+        }
       }),
   );
 };
-cards = function (items) {
+function itemBackdropPath(item, fallbackItem) {
   return (
-    '<div class="grid">' +
+    item?.backdrop ||
+    item?.backdrop_path ||
+    item?.fanart ||
+    item?.still_path ||
+    item?.posters ||
+    item?.poster ||
+    (item?.poster_list || [])[0] ||
+    fallbackItem?.backdrop ||
+    fallbackItem?.poster ||
+    ''
+  );
+}
+function setBackdropImage(path, mode = 'home') {
+  const bd = $('#backdrop');
+  if (!bd) return;
+  bd.classList.toggle('detailBackdrop', mode === 'detail');
+  const width = mode === 'detail' ? '1280' : '960';
+  let img = bd.querySelector('img');
+  if (!path) {
+    bd.classList.remove('active');
+    bd.dataset.imgPath = '';
+    if (img) img.remove();
+    return;
+  }
+  if (bd.dataset.imgPath === path && img && img.dataset.imgWidth === width) {
+    bd.classList.add('active');
+    return;
+  }
+  bd.dataset.imgPath = path;
+  bd.classList.add('active');
+  if (!img) {
+    img = document.createElement('img');
+    img.className = 'backdropImg';
+    img.alt = '';
+    bd.appendChild(img);
+  }
+  delete img.dataset.loaded;
+  delete img.dataset.loading;
+  img.dataset.img = path;
+  img.dataset.imgWidth = width;
+}
+function clearBackdrop() {
+  setBackdropImage('', 'home');
+}
+function cardProgressPct(x) {
+  const ts = Number(x.ts ?? x.resumeTs ?? x.watched_ts ?? 0);
+  if (!(ts > 0)) return 0;
+  const dur = Number(x.duration ?? x.runtime ?? 0);
+  return dur > 0 ? Math.min(100, Math.max(4, Math.round((ts / dur) * 100))) : 35;
+}
+cards = function (items, opts = {}) {
+  const wrapClass = opts.shelf
+    ? 'shelfRow' + (opts.wide ? '' : ' posterShelf')
+    : opts.wide
+      ? 'grid wideGrid'
+      : 'grid';
+  const imgWidth = opts.wide ? 560 : 400;
+  return (
+    '<div class="' +
+    wrapClass +
+    '">' +
     items
-      .map(
-        (x, i) =>
-          '<button class="card" data-item="' +
-          i +
-          '"><div class="poster">' +
-          image(x.poster || (x.poster_list || [])[0]) +
-          (x.watched ? '<span class="watched">已看</span>' : '') +
-          '</div><div class="title">' +
-          esc((x.tv_title ? x.tv_title + ' · ' : '') + x.title) +
-          '</div><div class="meta">' +
+      .map((x, i) => {
+        const pct = cardProgressPct(x);
+        const imgPath = opts.wide
+          ? x.backdrop || x.backdrop_path || x.still_path || x.poster || (x.poster_list || [])[0]
+          : x.poster || (x.poster_list || [])[0];
+        const titleHtml =
+          '<div class="title">' + esc((x.tv_title ? x.tv_title + ' · ' : '') + x.title) + '</div>';
+        const metaHtml =
+          '<div class="meta">' +
           esc(
             x.resumeLabel ||
               [
@@ -99,14 +162,46 @@ cards = function (items) {
                 .join(' '),
           ) +
           (x.ts ? ' · ' + clock(x.ts) : '') +
-          '</div></button>',
-      )
+          '</div>';
+        const progressHtml =
+          pct > 0
+            ? '<div class="cardProgress"><div class="cardProgressBar" style="width:' +
+              pct +
+              '%"></div></div>'
+            : '';
+        if (opts.wide) {
+          return (
+            '<button class="card cardWide" data-item="' +
+            i +
+            '"><div class="poster">' +
+            image(imgPath, imgWidth) +
+            (x.watched ? '<span class="watched">已看</span>' : '') +
+            '</div><div class="cardOverlay">' +
+            titleHtml +
+            metaHtml +
+            progressHtml +
+            '</div></button>'
+          );
+        }
+        return (
+          '<button class="card" data-item="' +
+          i +
+          '"><div class="poster">' +
+          image(imgPath, imgWidth) +
+          (x.watched ? '<span class="watched">已看</span>' : '') +
+          progressHtml +
+          '</div><div class="cardCaption">' +
+          titleHtml +
+          metaHtml +
+          '</div></button>'
+        );
+      })
       .join('') +
     '</div>'
   );
 };
-function groupCards(items, name) {
-  return '<section data-group="' + name + '">' + cards(items) + '</section>';
+function groupCards(items, name, opts = {}) {
+  return '<section data-group="' + name + '">' + cards(items, opts) + '</section>';
 }
 function groupWire(items, name) {
   document
@@ -115,6 +210,126 @@ function groupWire(items, name) {
 }
 function empty(text) {
   return '<div class="empty">' + esc(text) + '</div>';
+}
+function homeSkeletonHtml() {
+  return (
+    '<div class="homeSkeleton" aria-hidden="true">' +
+    '<div class="skeleton skeletonHero"></div>' +
+    '<div class="skeletonShelf">' +
+    '<div class="skeleton skeletonCard"></div>'.repeat(6) +
+    '</div>' +
+    '<div class="skeletonShelf">' +
+    '<div class="skeleton skeletonCard"></div>'.repeat(6) +
+    '</div></div>'
+  );
+}
+function gridSkeletonHtml() {
+  return (
+    '<div aria-hidden="true">' +
+    '<div class="skeletonShelf">' +
+    '<div class="skeleton skeletonCard"></div>'.repeat(6) +
+    '</div>' +
+    '<div class="skeletonShelf">' +
+    '<div class="skeleton skeletonCard"></div>'.repeat(6) +
+    '</div></div>'
+  );
+}
+function detailSkeletonHtml() {
+  return (
+    '<div class="detail" aria-hidden="true">' +
+    '<div class="poster skeleton"></div>' +
+    '<article>' +
+    '<div class="skeleton" style="height:48px;width:420px;margin-bottom:18px"></div>' +
+    '<div class="skeleton" style="height:28px;width:620px;margin-bottom:16px"></div>' +
+    '<div class="skeleton" style="height:110px;width:720px"></div>' +
+    '</article></div>'
+  );
+}
+function spotlightData(item, sourceTag) {
+  if (!item) {
+    return {
+      tag: '家庭影音库',
+      source: 'LG 原生硬件解码',
+      title: '飞牛影视',
+      badges: ['直通原画', '杜比与 HDR'],
+      overview: '连接你的飞牛 NAS，尽享大屏影院级原画播放与遥控器流畅操控体验。',
+      backdrop: '',
+      playLabel: '',
+      item: null,
+    };
+  }
+  const resumeTs = Number(item.resumeTs ?? item.ts ?? item.watched_ts ?? 0);
+  const title = (item.tv_title ? item.tv_title + ' · ' : '') + (item.title || '');
+  const badges = [
+    item.release_date?.slice(0, 4),
+    item.vote_average ? '评分 ' + Number(item.vote_average).toFixed(1) : '',
+    typeLabels[item.type] || item.type,
+    ...(item.media_stream?.resolutions || []),
+    ...(item.media_stream?.color_range_type || []),
+  ].filter(Boolean);
+  return {
+    tag: sourceTag || (resumeTs > 0 ? '继续观看' : '最近添加'),
+    source: item.resumeLabel && item.resumeLabel !== '继续观看' ? item.resumeLabel : '',
+    title,
+    badges,
+    overview: item.overview || '按下确认键即可直接播放或浏览完整影片规格与分集列表。',
+    backdrop: itemBackdropPath(item),
+    playLabel: resumeTs > 0 ? '继续播放 · ' + clock(resumeTs) : '立即播放',
+    item,
+  };
+}
+function renderHeroHtml(info) {
+  return (
+    '<section id="heroBanner" class="heroBanner">' +
+    (info.backdrop
+      ? '<img class="heroBackdropImg" data-img="' +
+        esc(info.backdrop) +
+        '" data-img-width="960" alt="">'
+      : '') +
+    '<div class="heroContent">' +
+    '<div class="heroEyebrow"><span class="heroTag">' +
+    esc(info.tag) +
+    '</span>' +
+    (info.source ? '<span class="heroSource"> · ' + esc(info.source) + '</span>' : '') +
+    '</div>' +
+    '<h1 class="heroTitle">' +
+    esc(info.title) +
+    '</h1>' +
+    '<div class="heroMeta">' +
+    info.badges.map((b) => '<span class="badge">' + esc(b) + '</span>').join('') +
+    '</div>' +
+    '<p class="heroOverview">' +
+    esc(info.overview) +
+    '</p>' +
+    (info.item
+      ? '<div class="heroActions"><button id="heroPlay" class="primary">' +
+        esc(info.playLabel) +
+        '</button><button id="heroDetail">查看详情</button></div>'
+      : '') +
+    '</div></section>'
+  );
+}
+function bindHeroActions(item) {
+  const playBtn = $('#heroPlay'),
+    detailBtn = $('#heroDetail');
+  if (!item || !playBtn || !detailBtn) return;
+  playBtn.onclick = async () => {
+    state.playReturnFocus = playBtn;
+    try {
+      let guid = item.resumeGuid || (item.type === 'TV' ? '' : item.guid);
+      let ts = item.resumeTs ?? item.ts ?? item.watched_ts;
+      if (!guid && (item.type === 'TV' || item.type === 'Season')) {
+        const resume = await seriesResume(item.guid);
+        guid = resume.guid;
+        ts = resume.ts;
+      }
+      if (guid) await play(guid, ts);
+      else openItem(item);
+    } catch (e) {
+      fail(e);
+    }
+  };
+  detailBtn.onclick = () => openItem(item);
 }
 async function home(gen) {
   let [recent, history, libs] = await Promise.all([
@@ -133,25 +348,47 @@ async function home(gen) {
   const items = recent.list || [],
     continueList = (await historyCards(history, () => gen === routeGeneration)).slice(0, 6);
   if (gen !== routeGeneration) return;
+  const recentByGuid = new Map(items.map((x) => [x.guid, x]));
+  continueList.forEach((c) => {
+    const rich = recentByGuid.get(c.guid);
+    if (!rich) return;
+    if (!c.overview && rich.overview) c.overview = rich.overview;
+    if (!c.vote_average && rich.vote_average) c.vote_average = rich.vote_average;
+    if (!c.media_stream && rich.media_stream) c.media_stream = rich.media_stream;
+    if (!c.backdrop && rich.backdrop) c.backdrop = rich.backdrop;
+    if (!c.backdrop_path && rich.backdrop_path) c.backdrop_path = rich.backdrop_path;
+    if (!c.fanart && rich.fanart) c.fanart = rich.fanart;
+    if (!c.release_date && rich.release_date) c.release_date = rich.release_date;
+  });
+  const initialItem = continueList[0] || items[0] || null;
+  const initialTag = continueList[0] ? '继续观看' : '最近添加';
+  const heroInfo = spotlightData(initialItem, initialTag);
   setMain(
-    '<div class="homeTitle"><h1>飞牛影视</h1><span class="muted">你的家庭影音库</span></div>' +
-      (continueList.length ? '<h2>继续观看</h2>' + groupCards(continueList, 'continue') : '') +
-      '<h2>媒体库</h2><div class="libraryRow">' +
+    renderHeroHtml(heroInfo) +
+      (continueList.length
+        ? '<div class="sectionTitle"><h2>继续观看</h2></div>' +
+          groupCards(continueList, 'continue', { shelf: true, wide: true })
+        : '') +
+      '<div class="sectionTitle"><h2>媒体库</h2></div><div class="libraryRow">' +
       libs
         .map(
           (x, i) =>
-            '<button data-lib="' +
+            '<button class="libraryCard" data-lib="' +
             i +
             '"><strong>' +
             esc(x.title) +
             '</strong><span>' +
-            esc(x.category) +
+            esc(x.category || '影音库') +
             '</span></button>',
         )
         .join('') +
       '</div><div class="sectionTitle"><h2>最近添加</h2><button id="allItems">查看全部</button></div>' +
-      groupCards(items, 'recent'),
+      groupCards(items, 'recent', { shelf: true, wide: false }),
   );
+  clearBackdrop();
+  if ($('#heroBanner'))
+    $('#heroBanner').dataset.spotlightGuid = initialItem?.historyKey || initialItem?.guid || '';
+  bindHeroActions(initialItem);
   groupWire(items, 'recent');
   wireHistoryCards(continueList, document.querySelector('[data-group="continue"]'));
   document.querySelectorAll('[data-lib]').forEach(
@@ -161,7 +398,10 @@ async function home(gen) {
         route('library', { container: { ...libs[b.dataset.lib], library: true } });
       }),
   );
-  $('#allItems').onclick = () => route('library', { container: { title: '全部影片', all: true } });
+  $('#allItems').onclick = () => {
+    remember();
+    route('library', { container: { title: '全部影片', all: true } });
+  };
 }
 function controlsHtml() {
   return '<div class="row browseFilters"><label>类型 <select id="typeFilter"><option value="">全部</option><option value="Movie">电影</option><option value="TV">剧集</option><option value="Video">视频</option></select></label><label>排序 <select id="sortField"><option value="create_time">入库时间</option><option value="title">标题</option><option value="release_date">上映时间</option><option value="vote_average">评分</option></select></label><select id="sortOrder"><option value="DESC">降序</option><option value="ASC">升序</option></select></div>';
@@ -169,24 +409,25 @@ function controlsHtml() {
 async function browse(r, opts, gen) {
   state.container = opts.container || null;
   state.page = opts.page || 1;
+  clearBackdrop();
   if (r === 'library' && !state.container) {
     let libs = await api('mediadb/list');
     if (gen !== routeGeneration) return;
     setMain(
-      '<h1>媒体库</h1><div class="libraryRow">' +
+      '<div class="sectionTitle"><h1>媒体库</h1><button id="allItems" class="primary">全部影片</button></div><div class="libraryRow">' +
         libs
           .map(
             (x, i) =>
-              '<button data-lib="' +
+              '<button class="libraryCard" data-lib="' +
               i +
               '"><strong>' +
               esc(x.title) +
               '</strong><span>' +
-              esc(x.category) +
+              esc(x.category || '影音库') +
               '</span></button>',
           )
           .join('') +
-        '</div><button id="allItems">全部影片</button>',
+        '</div>',
     );
     document.querySelectorAll('[data-lib]').forEach(
       (b) =>
@@ -195,8 +436,10 @@ async function browse(r, opts, gen) {
           route('library', { container: { ...libs[b.dataset.lib], library: true } });
         }),
     );
-    $('#allItems').onclick = () =>
+    $('#allItems').onclick = () => {
+      remember();
       route('library', { container: { title: '全部影片', all: true } });
+    };
     return;
   }
   const body = {
@@ -207,8 +450,11 @@ async function browse(r, opts, gen) {
   };
   if (state.container && !state.container.all)
     body[state.container.library ? 'ancestor_guid' : 'parent_guid'] = state.container.guid;
+  const browsingDirectory = state.container?.type === 'Directory';
+  // 库外层收起集合内的视频；目录下钻时必须省略此参数，否则可能返回空列表。
+  if (r === 'library' && !browsingDirectory) body.exclude_grouped_video = 1;
   if (selectedType) body.tags = { type: [selectedType] };
-  else if (r === 'library') body.tags = { type: libraryItemTypes };
+  else if (r === 'library' && !browsingDirectory) body.tags = { type: libraryItemTypes };
   let data = await api(r === 'favorites' ? 'favorite/list' : 'item/list', body);
   if (gen !== routeGeneration) return;
   let items = data?.list || [],
@@ -219,7 +465,7 @@ async function browse(r, opts, gen) {
       '</h1><button id="browseBack">返回</button></div>' +
       controlsHtml() +
       (items.length ? cards(items) : empty('没有符合条件的影片')) +
-      '<div class="row"><button id="prevPage">上一页</button><span>' +
+      '<div class="row pagination"><button id="prevPage">上一页</button><span class="pageInfo">' +
       state.page +
       ' / ' +
       Math.max(1, Math.ceil(total / 24)) +
@@ -244,8 +490,62 @@ async function browse(r, opts, gen) {
   $('#prevPage').onclick = () => route(r, { container: state.container, page: state.page - 1 });
   $('#nextPage').onclick = () => route(r, { container: state.container, page: state.page + 1 });
 }
+login = function () {
+  clearBackdrop();
+  setMain(
+    '<div class="login"><img src="largeIcon.png" class="loginLogo" alt="FNTV"><h1>连接飞牛影视</h1><p class="help">连接你的飞牛 NAS，使用 LG 原生播放器直通播放原画。</p><form id="login"><label>服务器地址</label><input id="server" type="url" placeholder="https://example.local:5666" value="' +
+      esc(state.base) +
+      '" required><label>用户名</label><input id="username" autocomplete="username" required><label>密码</label><input id="password" type="password" autocomplete="current-password" required><div class="row"><button class="primary" type="submit">连接并登录</button></div><p class="help">密码仅在本地加密签名，不会保存。登录令牌仅保存在本机电视。</p></form></div>',
+  );
+  $('#login').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      let url = new URL($('#server').value);
+      if (!['http:', 'https:'].includes(url.protocol)) throw Error('请输入 http 或 https 地址');
+      state.base = url.origin;
+      let d = await api('v2/user/loginByPassword', {
+        username: $('#username').value,
+        password: C.SHA256($('#password').value).toString(),
+      });
+      state.token = d.token;
+      localStorage.setItem('fntv.server', state.base);
+      localStorage.setItem('fntv.token', state.token);
+      await route('home');
+    } catch (err) {
+      fail(err);
+    }
+  };
+};
+settings = function () {
+  clearBackdrop();
+  setMain(
+    '<h1>设置与播放诊断</h1><div class="settingsGrid"><section class="settingsCard"><h2>连接与账户</h2><p class="settingsServer">当前服务器：<strong>' +
+      esc(state.base || '未配置') +
+      '</strong></p><p class="help">硬件解码：由 LG 原生播放器直通处理视频。软件解码可在播放菜单中按片源支持情况选择，全部在电视内本地运行。<br>HDR / Dolby Vision 与音轨兼容性由电视、封装及片源共同决定。</p><div class="row"><button id="connection" class="primary">更换服务器 / 登录</button><button id="logout">退出登录</button></div></section><section class="settingsCard"><h2>设备与解码状态</h2><pre class="diag">' +
+      esc(
+        JSON.stringify(
+          {
+            device: state.device,
+            player: state.play
+              ? { video: state.play.v, mode: state.play.decoder || '硬件解码' }
+              : null,
+          },
+          null,
+          2,
+        ),
+      ) +
+      '</pre></section></div>',
+  );
+  $('#connection').onclick = login;
+  $('#logout').onclick = () => {
+    state.token = '';
+    localStorage.removeItem('fntv.token');
+    login();
+  };
+};
 route = async function (r, opts = {}) {
   let gen = ++routeGeneration;
+  resetPendingImages();
   if (r !== 'detail') {
     state.detailNavigator?.dispose();
     state.detailNavigator = null;
@@ -259,22 +559,30 @@ route = async function (r, opts = {}) {
     if (!state.token) return login();
     if (r === 'search') return search();
     if (r === 'detail') return detail(opts.item || state.item);
-    setMain('<div class="empty">正在加载…</div>');
+    if (r === 'home') setMain(homeSkeletonHtml());
+    else if (r === 'history' || (r === 'library' && opts.container) || r === 'favorites')
+      setMain(gridSkeletonHtml(12));
+    else setMain('<div class="empty">正在加载…</div>');
     if (r === 'home') return await home(gen);
     if (r === 'history') {
+      clearBackdrop();
       const list = await historyCards(await api('play/list'), () => gen === routeGeneration);
       if (gen !== routeGeneration) return;
-      setMain('<h1>播放记录</h1>' + (list?.length ? cards(list) : empty('还没有播放记录')));
+      setMain(
+        '<h1>播放记录</h1>' +
+          (list?.length ? cards(list, { wide: true }) : empty('还没有播放记录')),
+      );
       wireHistoryCards(list, $('#main'));
       return;
     }
     await browse(r, opts, gen);
   } catch (e) {
     if (gen === routeGeneration) {
+      clearBackdrop();
       setMain(
         '<h1>加载失败</h1><p>' +
           esc(e.message) +
-          '</p><div class="row"><button id="retry">重试</button><button id="relogin">重新登录</button></div>',
+          '</p><div class="row"><button id="retry" class="primary">重试</button><button id="relogin">重新登录</button></div>',
       );
       $('#retry').onclick = () => route(r, opts);
       $('#relogin').onclick = login;
@@ -283,17 +591,18 @@ route = async function (r, opts = {}) {
   }
 };
 search = function () {
+  clearBackdrop();
   setMain(
-    '<h1>搜索影片</h1><form id="searchForm" class="row"><input id="query" placeholder="搜索电影、剧集或文件名" value="' +
+    '<h1>搜索影片</h1><form id="searchForm" class="row searchBar"><input id="query" placeholder="输入电影、剧集或文件名" value="' +
       esc(state.query || '') +
-      '" style="padding:18px;width:850px"><button class="primary">搜索</button></form><div id="results"></div>',
+      '"><button class="primary">搜索</button></form><div id="results"></div>',
   );
   $('#searchForm').onsubmit = async (e) => {
     e.preventDefault();
     let q = $('#query').value.trim();
     if (!q) return;
     state.query = q;
-    $('#results').innerHTML = empty('正在搜索…');
+    $('#results').innerHTML = gridSkeletonHtml(6);
     try {
       let list = await api('search/list?q=' + encodeURIComponent(q));
       list = Array.isArray(list) ? list : list?.list || [];
@@ -310,18 +619,21 @@ detail = async function (item) {
   state.detailNavigator?.dispose();
   state.detailNavigator = null;
   state.item = item;
-  setMain(empty('正在加载详情…'));
+  setMain(detailSkeletonHtml());
   const d = await api('item/' + item.guid);
+  if (state.item?.guid !== item.guid) return;
   state.detail = d;
+  setBackdropImage(itemBackdropPath(d, item), 'detail');
+  hydrateImages();
   let series = d.type === 'TV' || d.type === 'Season';
   setMain(
-    '<div class="detail"><div class="poster">' +
-      image(d.posters || d.poster || item.poster) +
-      '</div><article><div class="muted">' +
-      esc(typeLabels[d.type] || d.type) +
+    '<div class="detail"><div class="poster detailPoster">' +
+      image(d.posters || d.poster || item.poster, 600) +
+      '</div><article class="detailInfo"><div class="detailEyebrow muted">' +
+      esc([typeLabels[d.type] || d.type, d.release_date?.slice(0, 4)].filter(Boolean).join(' · ')) +
       '</div><h1>' +
       esc((d.tv_title ? d.tv_title + ' · ' : '') + d.title) +
-      '</h1><div>' +
+      '</h1><div class="detailBadges">' +
       [
         d.release_date,
         d.vote_average ? '评分 ' + Number(d.vote_average).toFixed(1) : '',
@@ -334,7 +646,7 @@ detail = async function (item) {
         .join('') +
       '</div><p class="overview">' +
       esc(d.overview || '暂无简介') +
-      '</p><div class="row">' +
+      '</p><div class="row detailActions">' +
       (!series
         ? '<button id="play" class="primary">' +
           (d.watched_ts ? '继续播放 ' + clock(d.watched_ts) : '播放') +
@@ -411,7 +723,7 @@ detail = async function (item) {
     seasons,
     seasonGuid,
     selectedGuid: selected,
-    focus: true,
+    focus: false,
     onPlay: (ep) => play(ep.guid),
   });
   $('#play').textContent = resume.ts
@@ -429,76 +741,79 @@ back = function () {
   if (!$('#player').hidden) return stop();
   let p = state.stack.pop();
   if (p) {
+    state.restoringFocus = p.focus || null;
+    if (p.query !== undefined) state.query = p.query;
     route(p.route, { container: p.container, page: p.page, item: p.item }).then(() => {
-      $('#main').scrollTop = p.scroll || 0;
+      if ($('#main')) $('#main').scrollTop = p.scroll || 0;
+      restoreFocusTarget(p.focus);
+      state.restoringFocus = null;
+      hydrateImages();
     });
   } else if (state.route !== 'home') route('home');
   else if (window.webOS) webOS.platformBack();
 };
-$('#main').addEventListener('scroll', () => {
-  clearTimeout(state.imageScrollTimer);
-  state.imageScrollTimer = setTimeout(hydrateImages, 350);
-});
+$('#main').addEventListener(
+  'scroll',
+  () => {
+    clearTimeout(state.imageScrollTimer);
+    state.imageScrollTimer = setTimeout(hydrateImages, 260);
+  },
+  true,
+);
 const baseImages = hydrateImages;
-hydrateImages = async function () {
-  const nodes = [...document.querySelectorAll('[data-img]')].filter(
-    (n) =>
-      !n.dataset.loaded &&
-      n.getBoundingClientRect().bottom > 100 &&
-      n.getBoundingClientRect().top < 1100,
-  );
-  let gen = imageGeneration;
-  async function worker() {
-    while (nodes.length && gen === imageGeneration) {
-      let el = nodes.shift();
-      if (el.dataset.loading) continue;
-      el.dataset.loading = '1';
-      let c = new AbortController();
-      imageControllers.add(c);
-      let timer = setTimeout(() => c.abort(), 10000);
-      try {
-        let r = await fetch(state.base + '/v/api/v1/sys/img' + el.dataset.img + '?w=400', {
-          headers: { Authorization: state.token },
-          signal: c.signal,
-        });
-        let blob = await r.blob();
-        if (blob.type.startsWith('image/') && el.isConnected) {
-          let u = URL.createObjectURL(blob);
-          el.src = u;
-          el.dataset.loaded = '1';
-          el.onload = () => URL.revokeObjectURL(u);
-        }
-      } catch (e) {
-      } finally {
-        clearTimeout(timer);
-        imageControllers.delete(c);
-        delete el.dataset.loading;
-      }
-    }
-  }
-  worker();
-  worker();
-};
 const thumbnailCache = new Map();
+const backdropCache = new Map();
+const pendingTargets = new Map();
+const inFlightImages = new Map();
 let thumbnailQueue = [],
   thumbnailActive = 0;
-function useThumbnail(el, url) {
-  if (el.isConnected) {
-    el.src = url;
-    el.dataset.loaded = '1';
+function imageUrlFor(path, width) {
+  return state.base + '/v/api/v1/sys/img' + path + '?w=' + encodeURIComponent(width);
+}
+function resetPendingImages() {
+  for (const job of thumbnailQueue) {
+    const targets = pendingTargets.get(job.url);
+    if (targets) targets.forEach((el) => delete el.dataset.loading);
+    pendingTargets.delete(job.url);
   }
+  thumbnailQueue = [];
+  for (const [url, entry] of inFlightImages) {
+    entry.controller.abort();
+    entry.targets.forEach((el) => delete el.dataset.loading);
+    inFlightImages.delete(url);
+  }
+}
+function useThumbnail(el, url) {
+  if (!el.isConnected) {
+    delete el.dataset.loading;
+    return;
+  }
+  const reveal = () => {
+    if (el.isConnected) el.dataset.loaded = '1';
+  };
+  el.onload = () => {
+    if (typeof el.decode === 'function')
+      el.decode()
+        .catch(() => {})
+        .finally(reveal);
+    else reveal();
+  };
+  el.src = url;
+  if (el.complete && el.naturalWidth > 0) reveal();
   delete el.dataset.loading;
 }
 function pumpThumbnails() {
-  while (thumbnailActive < 2 && thumbnailQueue.length) {
-    const job = thumbnailQueue.shift(),
-      el = job.el;
-    if (!el.isConnected) {
-      delete el.dataset.loading;
-      continue;
-    }
+  while (thumbnailActive < 3 && thumbnailQueue.length) {
+    const job = thumbnailQueue.shift();
+    const targets = pendingTargets.get(job.url);
+    pendingTargets.delete(job.url);
+    if (!targets || !targets.size) continue;
+    const activeTargets = new Set([...targets].filter((el) => el.isConnected));
+    if (!activeTargets.size) continue;
     thumbnailActive++;
     const c = new AbortController();
+    const entry = { controller: c, isLarge: job.isLarge, targets: activeTargets };
+    inFlightImages.set(job.url, entry);
     imageControllers.add(c);
     const timer = setTimeout(() => c.abort(), 10000);
     fetch(job.url, { headers: { Authorization: state.token }, signal: c.signal })
@@ -509,19 +824,22 @@ function pumpThumbnails() {
       .then((b) => {
         if (!b.type.startsWith('image/')) return;
         let u = URL.createObjectURL(b);
-        thumbnailCache.set(job.url, u);
-        while (thumbnailCache.size > 64) {
-          let oldest = thumbnailCache.keys().next().value;
-          URL.revokeObjectURL(thumbnailCache.get(oldest));
-          thumbnailCache.delete(oldest);
+        const cache = job.isLarge ? backdropCache : thumbnailCache;
+        const limit = job.isLarge ? 12 : 64;
+        cache.set(job.url, u);
+        while (cache.size > limit) {
+          let oldest = cache.keys().next().value;
+          URL.revokeObjectURL(cache.get(oldest));
+          cache.delete(oldest);
         }
-        useThumbnail(el, u);
+        entry.targets.forEach((el) => useThumbnail(el, u));
       })
       .catch(() => {})
       .finally(() => {
         clearTimeout(timer);
         imageControllers.delete(c);
-        delete el.dataset.loading;
+        if (inFlightImages.get(job.url) === entry) inFlightImages.delete(job.url);
+        entry.targets.forEach((el) => delete el.dataset.loading);
         thumbnailActive--;
         pumpThumbnails();
       });
@@ -531,15 +849,33 @@ hydrateImages = function () {
   document.querySelectorAll('[data-img]').forEach((el) => {
     if (el.dataset.loaded || el.dataset.loading) return;
     let r = el.getBoundingClientRect();
-    if (r.width === 0 || r.bottom < 100 || r.top > 1100) return;
-    let url = state.base + '/v/api/v1/sys/img' + el.dataset.img + '?w=400',
-      cached = thumbnailCache.get(url);
+    let inShelf = !!el.closest?.('.shelfRow');
+    if ((r.width === 0 && r.height === 0) || r.bottom < -100 || r.top > 1250) return;
+    if (!inShelf && (r.right < -350 || r.left > 2300)) return;
+    let width = el.dataset.imgWidth || '400',
+      isLarge = Number(width) >= 900,
+      url = imageUrlFor(el.dataset.img, width),
+      cache = isLarge ? backdropCache : thumbnailCache,
+      cached = cache.get(url);
     if (cached) {
       useThumbnail(el, cached);
       return;
     }
+    let inflight = inFlightImages.get(url);
+    if (inflight) {
+      el.dataset.loading = '1';
+      inflight.targets.add(el);
+      return;
+    }
+    let queued = pendingTargets.get(url);
+    if (queued) {
+      el.dataset.loading = '1';
+      queued.add(el);
+      return;
+    }
     el.dataset.loading = '1';
-    thumbnailQueue.push({ el, url });
+    pendingTargets.set(url, new Set([el]));
+    thumbnailQueue.push({ url, isLarge });
   });
   pumpThumbnails();
 };

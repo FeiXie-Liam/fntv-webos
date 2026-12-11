@@ -75,12 +75,45 @@ let seekTimer = null,
   panelTimer = null,
   panelOpener = null,
   playerNavigator = null;
+function updatePlayerClock() {
+  const el = $('#playerClock');
+  if (!el) return;
+  const now = new Date();
+  el.textContent =
+    String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+}
+function renderPlayerTime(current, duration) {
+  const timeEl = $('#time'),
+    progressEl = $('#progress'),
+    validDuration = Number.isFinite(duration) && duration > 0,
+    safeCurrent = Math.max(0, Number.isFinite(current) ? current : 0);
+  if (timeEl) {
+    if (validDuration) {
+      const remain = Math.max(0, duration - safeCurrent);
+      timeEl.innerHTML =
+        '<span class="timePlayed">' +
+        esc(clock(safeCurrent)) +
+        '</span> <span class="timeSep">/</span> <span class="timeTotal">' +
+        esc(clock(duration)) +
+        '</span> <span class="timeRemain">剩余 ' +
+        esc(clock(remain)) +
+        '</span>';
+    } else {
+      timeEl.textContent = clock(safeCurrent) + ' / 00:00';
+    }
+  }
+  if (progressEl) {
+    progressEl.style.width =
+      (validDuration ? Math.min(100, Math.max(0, (safeCurrent / duration) * 100)) : 0) + '%';
+  }
+}
 function hideControls() {
   clearTimeout(state.hudTimer);
   $('#hud').classList.add('hide');
 }
 hud = function () {
   if ($('#player').hidden) return;
+  updatePlayerClock();
   $('#hud').classList.remove('hide');
   clearTimeout(state.hudTimer);
   state.hudTimer = setTimeout(hideControls, 5000);
@@ -104,16 +137,18 @@ function seekBy(delta) {
   }
   preview.target = Math.max(0, Math.min(duration - 0.2, preview.target + delta));
   hideControls();
-  const distance = preview.target - preview.initial;
-  seekOverlay.textContent =
-    (distance < 0 ? '◀ −' : '＋ ▶ ') +
-    Math.abs(Math.round(distance)) +
-    ' 秒   ' +
-    clock(preview.target) +
-    ' / ' +
-    clock(duration);
-  $('#time').textContent = clock(preview.target) + ' / ' + clock(duration);
-  $('#progress').style.width = (preview.target / duration) * 100 + '%';
+  const distance = preview.target - preview.initial,
+    offsetSeconds = Math.abs(Math.round(distance));
+  seekOverlay.innerHTML =
+    '<span class="seekBadge">' +
+    (distance < 0 ? '◀ −' : '▶ ＋') +
+    offsetSeconds +
+    ' 秒</span> <span class="seekTime"><span class="seekTarget">' +
+    esc(clock(preview.target)) +
+    '</span><span class="seekTotal"> / ' +
+    esc(clock(duration)) +
+    '</span></span>';
+  renderPlayerTime(preview.target, duration);
   seekOverlay.hidden = false;
   clearTimeout(seekTimer);
   seekTimer = setTimeout(commitSeekPreview, 650);
@@ -153,6 +188,7 @@ function closePanel() {
   clearTimeout(panelTimer);
   playerNavigator?.dispose();
   playerNavigator = null;
+  dialog.classList.remove('dialogTheater');
   dialog.hidden = true;
   dialog.innerHTML = '';
   if (!$('#player').hidden) {
@@ -165,20 +201,28 @@ function focusPanelSelection() {
   const el =
     dialog.querySelector(
       '[aria-checked="true"]:not(:disabled),[aria-current="true"]:not(:disabled)',
-    ) || dialog.querySelector('button:not(:disabled),input,select');
+    ) || dialog.querySelector('button:not(:disabled),input:not(:disabled),select:not(:disabled)');
   el?.focus();
-  el?.scrollIntoView({ block: 'nearest' });
+  el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   hydrateImages();
 }
 function panel(title, html, footer = true) {
   if (dialog.hidden) panelOpener = document.activeElement;
   hideControls();
+  dialog.classList.remove('dialogTheater');
+  const footerHtml =
+    footer === false
+      ? ''
+      : '<div class="panelFooter">' +
+        (typeof footer === 'string' ? footer : '') +
+        '<button id="closePanel">返回</button></div>';
   dialog.innerHTML =
-    '<div class="panel"><h2>' +
+    '<div class="panel"><div class="panelHeader"><h2>' +
     esc(title) +
-    '</h2>' +
+    '</h2></div><div class="panelBody">' +
     html +
-    (footer ? '<div class="row"><button id="closePanel">返回</button></div>' : '') +
+    '</div>' +
+    footerHtml +
     '</div>';
   dialog.hidden = false;
   if ($('#closePanel')) $('#closePanel').onclick = closePanel;
@@ -277,13 +321,29 @@ async function loadPlayback(resume) {
   video.appendChild(src);
   video.load();
   video.playbackRate = playbackRate;
-  $('#playingInfo').textContent = [
-    v.width + ' × ' + v.height,
-    v.codec_name.toUpperCase(),
-    v.color_range_type || 'SDR',
-    needsRemux ? '电视解码' : '硬件解码',
-    playbackRate + '×',
-  ].join(' · ');
+  if (typeof updatePlayingInfo === 'function') {
+    updatePlayingInfo();
+  } else if ($('#playingInfo')) {
+    $('#playingInfo').innerHTML = [
+      v.width && v.height
+        ? '<span class="specPill">' + esc(v.width + ' × ' + v.height) + '</span>'
+        : '',
+      v.codec_name ? '<span class="specPill">' + esc(v.codec_name.toUpperCase()) + '</span>' : '',
+      '<span class="specPill' +
+        (isHdrVideo(v) ? ' isHdr' : '') +
+        '">' +
+        esc(v.color_range_type || 'SDR') +
+        '</span>',
+      '<span class="specPill">' + esc(needsRemux ? '电视解码' : '硬件解码') + '</span>',
+      '<span class="specPill' +
+        (playbackRate !== 1 ? ' isAccent' : '') +
+        '">' +
+        esc(playbackRate + '×') +
+        '</span>',
+    ]
+      .filter(Boolean)
+      .join(' ');
+  }
   $('#playerMessage').textContent = '正在缓冲…';
   loadTimer = setTimeout(() => {
     if (state.play && !state.play.loaded) {
@@ -339,9 +399,14 @@ play = async function (guid, start) {
     };
     $('#shell').hidden = true;
     $('#player').hidden = false;
-    $('#playingTitle').textContent = [info.item.tv_title, info.item.title]
+    $('#playingTitle').textContent = [
+      info.item.tv_title,
+      info.item.episode_number ? '第 ' + info.item.episode_number + ' 集' : '',
+      info.item.title,
+    ]
       .filter(Boolean)
       .join(' · ');
+    renderPlayerTime(start ?? info.ts ?? 0, Number(info.item.duration || 0));
     closePanel();
     hud();
     updateEpisodeControls();
@@ -562,9 +627,11 @@ function subtitlePanel() {
   );
   panel(
     '字幕',
-    '<button class="choice" data-sub="_no_display_" role="radio" aria-checked="' +
+    '<div class="panelSection"><p class="panelSectionTitle muted">字幕轨道</p><button class="choice" data-sub="_no_display_" role="radio" aria-checked="' +
       (p.subtitleGuid === '_no_display_') +
-      '">关闭字幕</button>' +
+      '">' +
+      (p.subtitleGuid === '_no_display_' ? '✓ ' : '') +
+      '关闭字幕</button>' +
       list
         .map(
           (s) =>
@@ -590,9 +657,11 @@ function subtitlePanel() {
             '</button>',
         )
         .join('') +
-      '<div class="row"><button id="subSmall">字幕缩小</button><button id="subLarge">字幕放大</button></div><div class="row"><button id="subEarlier">提前 0.5 秒</button><button id="subLater">延后 0.5 秒</button><span id="subOffset">偏移 ' +
+      '</div><div class="panelSection"><p class="panelSectionTitle muted">字号调节</p><div class="row"><button id="subSmall">字幕缩小</button><button id="subLarge">字幕放大</button><span id="subSizeValue" class="muted">' +
+      subtitleSize +
+      ' px</span></div></div><div class="panelSection"><p class="panelSectionTitle muted">时间轴微调</p><div class="row"><button id="subEarlier">提前 0.5 秒</button><button id="subLater">延后 0.5 秒</button><span id="subOffset" class="muted">偏移 ' +
       subtitleOffset +
-      ' 秒</span></div>',
+      ' 秒</span></div></div>',
   );
   dialog.querySelectorAll('[data-sub]').forEach(
     (b) =>
@@ -603,11 +672,13 @@ function subtitlePanel() {
   $('#subSmall').onclick = () => {
     subtitleSize = Math.max(24, subtitleSize - 4);
     localStorage.setItem('fntv.subtitleSize', subtitleSize);
+    if ($('#subSizeValue')) $('#subSizeValue').textContent = subtitleSize + ' px';
     renderSubtitles();
   };
   $('#subLarge').onclick = () => {
     subtitleSize = Math.min(80, subtitleSize + 4);
     localStorage.setItem('fntv.subtitleSize', subtitleSize);
+    if ($('#subSizeValue')) $('#subSizeValue').textContent = subtitleSize + ' px';
     renderSubtitles();
   };
   $('#subEarlier').onclick = () => {
@@ -640,10 +711,14 @@ async function episodesPanel() {
     if (state.play !== p) return;
     panel(
       '选集',
-      '<div id="playerEpisodes"></div><div class="row"><button id="autoNext">自动下一集：' +
+      '<div id="playerEpisodes"></div>',
+      '<button id="autoNext" class="' +
+        (autoNext ? 'selected' : '') +
+        '">自动下一集：' +
         (autoNext ? '开' : '关') +
-        '</button></div>',
+        '</button>',
     );
+    dialog.classList.add('dialogTheater');
     playerNavigator = createEpisodeNavigator($('#playerEpisodes'), {
       seasons,
       seasonGuid: p.info.parent_guid,
@@ -659,6 +734,7 @@ async function episodesPanel() {
     $('#autoNext').onclick = () => {
       autoNext = !autoNext;
       localStorage.setItem('fntv.autoNext', autoNext);
+      $('#autoNext').classList.toggle('selected', autoNext);
       $('#autoNext').textContent = '自动下一集：' + (autoNext ? '开' : '关');
     };
     await playerNavigator.ready;
@@ -740,46 +816,93 @@ async function updateEpisodeControls() {
 function modePanel() {
   panel(
     '解码方式',
-    '<button class="choice" role="radio" aria-checked="true">硬件解码</button><button class="choice" disabled>软件解码 · 正在核验电视支持</button><p class="help">播放由电视处理，无需安装额外服务。</p>',
+    '<div class="panelSection"><button class="choice" role="radio" aria-checked="true">✓ 硬件解码</button><button class="choice" disabled>软件解码 · 正在核验电视支持</button><p class="help">播放由电视处理，无需安装额外服务。</p></div>',
   );
 }
 function seekPanel() {
+  const duration = Number.isFinite(video.duration) ? video.duration : 0;
   panel(
     '跳转时间',
-    '<p>总时长 ' +
-      clock(video.duration) +
-      '</p><form id="seekForm"><input id="seekMinutes" type="number" min="0" max="' +
-      Math.floor(video.duration / 60) +
+    '<div class="panelSection"><p class="panelHint muted">当前 ' +
+      esc(clock(video.currentTime)) +
+      ' / 总时长 ' +
+      esc(clock(duration)) +
+      '</p><form id="seekForm" class="row"><label><span>分</span> <input id="seekMinutes" type="number" min="0" max="' +
+      Math.floor(duration / 60) +
       '" value="' +
       Math.floor(video.currentTime / 60) +
-      '"><span> 分 </span><input id="seekSeconds" type="number" min="0" max="59" value="' +
+      '"></label><label><span>秒</span> <input id="seekSeconds" type="number" min="0" max="59" value="' +
       Math.floor(video.currentTime % 60) +
-      '"><span> 秒 </span><button>跳转</button></form>',
+      '"></label><button class="primary" type="submit">跳转</button></form></div><div class="panelSection"><p class="panelSectionTitle muted">快捷步进</p><div class="row"><button type="button" data-quick-seek="-300">−5 分钟</button><button type="button" data-quick-seek="-60">−1 分钟</button><button type="button" data-quick-seek="60">＋1 分钟</button><button type="button" data-quick-seek="300">＋5 分钟</button></div></div>',
   );
   $('#seekForm').onsubmit = (e) => {
     e.preventDefault();
     let t = Number($('#seekMinutes').value) * 60 + Number($('#seekSeconds').value);
-    video.currentTime = Math.min(video.duration, Math.max(0, t));
+    video.currentTime = Math.min(duration || Infinity, Math.max(0, t));
     closePanel();
   };
+  dialog.querySelectorAll('[data-quick-seek]').forEach(
+    (b) =>
+      (b.onclick = () => {
+        const delta = Number(b.dataset.quickSeek);
+        video.currentTime = Math.min(duration || Infinity, Math.max(0, video.currentTime + delta));
+        closePanel();
+      }),
+  );
 }
 function controlIcon(name) {
   const paths = {
-    previous: '<path d="M6 5h3v22H6zM26 5v22L10 16z"/>',
-    next: '<path d="M23 5h3v22h-3zM6 5l16 11L6 27z"/>',
-    play: '<path d="M8 4l20 12L8 28z"/>',
-    pause: '<path d="M7 5h6v22H7zM19 5h6v22h-6z"/>',
+    previous:
+      '<path d="M5 5h2.5v14H5V5zm4.2 7l9.8-6.6c.6-.4 1.5 0 1.5.8v11.6c0 .8-.9 1.2-1.5.8L9.2 12z"/>',
+    next: '<path d="M16.5 5H19v14h-2.5V5zM4 6.2c0-.8.9-1.2 1.5-.8L15.3 12l-9.8 6.6c-.6.4-1.5 0-1.5-.8V6.2z"/>',
+    play: '<path d="M7.5 4.8c0-.8.9-1.3 1.6-.9l11.4 7.2c.6.4.6 1.4 0 1.8L9.1 20.1c-.7.4-1.6-.1-1.6-.9V4.8z"/>',
+    pause:
+      '<path d="M6.5 5h3.8c.4 0 .7.3.7.7v12.6c0 .4-.3.7-.7.7H6.5c-.4 0-.7-.3-.7-.7V5.7c0-.4.3-.7.7-.7zm7.2 0h3.8c.4 0 .7.3.7.7v12.6c0 .4-.3.7-.7.7h-3.8c-.4 0-.7-.3-.7-.7V5.7c0-.4.3-.7.7-.7z"/>',
+    speed:
+      '<path d="M12 4.5C6.8 4.5 2.5 8.8 2.5 14c0 1.8.5 3.5 1.4 5h2.7c-.9-1.4-1.6-3.1-1.6-5 0-3.9 3.1-7 7-7s7 3.1 7 7c0 1.9-.7 3.6-1.6 5h2.7c.9-1.5 1.4-3.2 1.4-5 0-5.2-4.3-9.5-9.5-9.5zm5.2 5.3l-5.7 3.7a2 2 0 1 0 1.5 1.8l4.2-5.5z"/>',
+    episodes:
+      '<path d="M4.5 4h5.8c.7 0 1.2.5 1.2 1.2v5.8c0 .7-.5 1.2-1.2 1.2H4.5c-.7 0-1.2-.5-1.2-1.2V5.2c0-.7.5-1.2 1.2-1.2zm9.2 0h5.8c.7 0 1.2.5 1.2 1.2v5.8c0 .7-.5 1.2-1.2 1.2h-5.8c-.7 0-1.2-.5-1.2-1.2V5.2c0-.7.5-1.2 1.2-1.2zM4.5 12.8h5.8c.7 0 1.2.5 1.2 1.2v5.8c0 .7-.5 1.2-1.2 1.2H4.5c-.7 0-1.2-.5-1.2-1.2V14c0-.7.5-1.2 1.2-1.2zm9.2 0h5.8c.7 0 1.2.5 1.2 1.2v5.8c0 .7-.5 1.2-1.2 1.2h-5.8c-.7 0-1.2-.5-1.2-1.2V14c0-.7.5-1.2 1.2-1.2z"/>',
+    audio:
+      '<path d="M3 9.5v5h4l5 4.5V5L7 9.5H3zm13.5 2.5c0-1.8-1-3.3-2.5-4v8c1.5-.7 2.5-2.2 2.5-4zm-2.5-8.8v2.1c2.9.9 5 3.6 5 6.7s-2.1 5.8-5 6.7v2.1c4-.9 7-4.5 7-8.8s-3-7.9-7-8.8z"/>',
+    subtitle:
+      '<path fill-rule="evenodd" d="M4 5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H4zm2 8.5h4v2H6v-2zm6 0h6v2h-6v-2zm-6-4h8v2H6v-2zm10 0h2v2h-2v-2z"/>',
+    mode: '<path fill-rule="evenodd" d="M9 2h2v3h2V2h2v3h1a3 3 0 0 1 3 3v1h3v2h-3v2h3v2h-3v1a3 3 0 0 1-3 3h-1v3h-2v-3h-2v3H9v-3H8a3 3 0 0 1-3-3v-1H2v-2h3v-2H2V9h3V8a3 3 0 0 1 3-3h1V2zm-1 6v8h8V8H8zm2 2h4v4h-4v-4z"/>',
+    seek: '<path fill-rule="evenodd" d="M12 3a9 9 0 1 0 8.5 11.9 1 1 0 1 0-1.9-.6A7 7 0 1 1 12 5c2.2 0 4.2 1 5.5 2.6L15 10h6V4l-2.1 2.1A9 9 0 0 0 12 3zm-.8 4.5a1 1 0 0 1 1 1v3.7l2.8 1.6a1 1 0 1 1-1 1.7l-3.3-1.9a1 1 0 0 1-.5-.9V8.5a1 1 0 0 1 1-1z"/>',
+    stop: '<path d="M5 3h9a2 2 0 0 1 2 2v3h-2V5H5v14h9v-3h2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm11.6 5.4l4.4 3.6-4.4 3.6V13H9v-2h7.6V8.4z"/>',
   };
-  return '<svg viewBox="0 0 32 32" aria-hidden="true">' + paths[name] + '</svg>';
+  return (
+    '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' +
+    (paths[name] || '') +
+    '</svg>'
+  );
 }
-$('#controls').innerHTML =
-  '<button id="previousEpisode" class="iconControl" aria-label="上一集" title="上一集">' +
-  controlIcon('previous') +
-  '</button><button id="pause" class="iconControl" aria-label="暂停" title="暂停">' +
-  controlIcon('pause') +
-  '</button><button id="nextEpisode" class="iconControl" aria-label="下一集" title="下一集">' +
-  controlIcon('next') +
-  '</button><button id="speed">倍速</button><button id="episodes">选集</button><button id="audio">音轨</button><button id="subtitle">字幕</button><button id="mode">解码</button><button id="seek">跳转</button><button id="stop">退出播放</button>';
+$('#controls').innerHTML = [
+  ['previousEpisode', 'previous', '上一集', ''],
+  ['pause', 'pause', '暂停', ' isPrimaryControl'],
+  ['nextEpisode', 'next', '下一集', ''],
+  ['speed', 'speed', '倍速', ''],
+  ['episodes', 'episodes', '选集', ''],
+  ['audio', 'audio', '音轨', ''],
+  ['subtitle', 'subtitle', '字幕', ''],
+  ['mode', 'mode', '解码', ''],
+  ['seek', 'seek', '跳转', ''],
+  ['stop', 'stop', '退出播放', ' isDangerControl'],
+]
+  .map(
+    ([id, icon, label, extra]) =>
+      '<button id="' +
+      id +
+      '" class="iconControl' +
+      extra +
+      '" aria-label="' +
+      label +
+      '" title="' +
+      label +
+      '">' +
+      controlIcon(icon) +
+      '</button>',
+  )
+  .join('');
 function updatePauseIcon() {
   const label = video.paused ? '播放' : '暂停';
   $('#pause').innerHTML = controlIcon(video.paused ? 'play' : 'pause');
@@ -811,7 +934,11 @@ video.addEventListener('loadedmetadata', () => {
 video.addEventListener('error', () => {
   if (state.play) state.play.failed = true;
 });
-video.addEventListener('timeupdate', renderSubtitles);
+video.addEventListener('timeupdate', () => {
+  renderSubtitles();
+  renderPlayerTime(state.seekPreview?.target ?? video.currentTime, video.duration);
+  if (!$('#hud').classList.contains('hide')) updatePlayerClock();
+});
 video.addEventListener('playing', () => {
   if (state.play && playbackRate !== 1) {
     if (typeof requestNativeRate === 'function') requestNativeRate(playbackRate).catch(fail);
@@ -828,29 +955,36 @@ function moveFocus(root, k) {
     cy = r.y + r.height / 2,
     best = null,
     score = Infinity;
-  root.querySelectorAll('button:not(:disabled),input,select').forEach((el) => {
-    if (el === active || !el.offsetWidth) return;
-    let b = el.getBoundingClientRect(),
-      dx = b.x + b.width / 2 - cx,
-      dy = b.y + b.height / 2 - cy;
-    if (
-      (k === 37 && dx >= -5) ||
-      (k === 39 && dx <= 5) ||
-      (k === 38 && dy >= -5) ||
-      (k === 40 && dy <= 5)
-    )
-      return;
-    let horizontal = k === 37 || k === 39,
-      s =
-        (horizontal ? Math.abs(dx) : Math.abs(dy)) + (horizontal ? Math.abs(dy) : Math.abs(dx)) * 3;
-    if (s < score) {
-      score = s;
-      best = el;
-    }
-  });
+  root
+    .querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled)')
+    .forEach((el) => {
+      if (el === active || !el.offsetWidth) return;
+      let b = el.getBoundingClientRect(),
+        dx = b.x + b.width / 2 - cx,
+        dy = b.y + b.height / 2 - cy;
+      if (
+        (k === 37 && dx >= -5) ||
+        (k === 39 && dx <= 5) ||
+        (k === 38 && dy >= -5) ||
+        (k === 40 && dy <= 5)
+      )
+        return;
+      let horizontal = k === 37 || k === 39,
+        overlap = horizontal
+          ? Math.min(r.bottom, b.bottom) > Math.max(r.top, b.top)
+          : Math.min(r.right, b.right) > Math.max(r.left, b.left),
+        s =
+          (horizontal ? Math.abs(dx) : Math.abs(dy)) +
+          (horizontal ? Math.abs(dy) : Math.abs(dx)) * (overlap ? 1.5 : 3.2) +
+          (overlap ? 0 : 120);
+      if (s < score) {
+        score = s;
+        best = el;
+      }
+    });
   if (best) {
     best.focus();
-    best.scrollIntoView({ block: 'nearest' });
+    best.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 }
 window.addEventListener(
@@ -892,7 +1026,7 @@ window.addEventListener(
       }
       panel(
         '退出播放？',
-        '<button id="confirmStop">退出播放</button><button id="continuePlay">继续观看</button>',
+        '<p class="help">将自动保存当前播放进度并返回上一页。</p><div class="panelActions row"><button id="confirmStop" class="primary">退出播放</button><button id="continuePlay">继续观看</button></div>',
         false,
       );
       $('#confirmStop').onclick = stop;

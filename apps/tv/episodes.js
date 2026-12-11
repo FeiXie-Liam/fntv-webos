@@ -58,9 +58,65 @@ function createEpisodeNavigator(host, options) {
       ) || host.querySelector('[data-episode-guid]');
     if (target) {
       target.focus();
-      target.scrollIntoView({ block: 'nearest' });
+      if (host.closest?.('#main') && typeof scrollFocusIntoView === 'function')
+        scrollFocusIntoView(target);
+      else target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       hydrateImages();
     }
+  }
+  function episodeCardHtml(ep) {
+    const isCurrent = ep.guid === selected,
+      badgeText = isCurrent
+        ? options.current
+          ? '正在播放'
+          : '上次观看'
+        : ep.watched
+          ? '已看'
+          : ep.ts
+            ? '看到 ' + clock(ep.ts)
+            : '未观看',
+      badgeHtml = isCurrent
+        ? '<span class="episodeBadge isCurrent">' +
+          esc(options.current ? '正在播放' : '上次观看') +
+          '</span>'
+        : ep.watched
+          ? '<span class="episodeBadge isWatched">已看</span>'
+          : ep.ts
+            ? '<span class="episodeBadge isResume">' + esc(clock(ep.ts)) + '</span>'
+            : '',
+      dur = Number(ep.duration || ep.runtime || 0),
+      pct = ep.watched
+        ? 100
+        : dur > 0 && ep.ts > 0
+          ? Math.min(100, Math.max(4, Math.round((ep.ts / dur) * 100)))
+          : ep.ts > 0
+            ? 35
+            : 0,
+      progressHtml =
+        pct > 0
+          ? '<div class="cardProgress"><div class="cardProgressBar" style="width:' +
+            pct +
+            '%"></div></div>'
+          : '';
+    return (
+      '<button class="episodeCard ' +
+      (isCurrent ? 'selected' : '') +
+      '" data-episode-guid="' +
+      esc(ep.guid) +
+      '" ' +
+      (isCurrent ? 'aria-current="true"' : '') +
+      '><div class="episodeThumb">' +
+      image(ep.poster || ep.still_path || ep.posters) +
+      '</div>' +
+      badgeHtml +
+      '<div class="episodeOverlay"><b class="episodeTitle">' +
+      esc(episodeLabel(ep) + (ep.title ? ' · ' + ep.title : '')) +
+      '</b><span class="episodeMeta">' +
+      esc(badgeText) +
+      '</span>' +
+      progressHtml +
+      '</div></button>'
+    );
   }
   function render(focus = false) {
     if (!valid()) return;
@@ -107,34 +163,7 @@ function createEpisodeNavigator(host, options) {
           '</div>'
         : '') +
       '</div><div class="episodes">' +
-      visible
-        .map(
-          (ep) =>
-            '<button class="episodeCard ' +
-            (ep.guid === selected ? 'selected' : '') +
-            '" data-episode-guid="' +
-            esc(ep.guid) +
-            '" ' +
-            (ep.guid === selected ? 'aria-current="true"' : '') +
-            '><div class="episodeThumb">' +
-            image(ep.poster || ep.still_path || ep.posters) +
-            '</div><b>' +
-            esc(episodeLabel(ep) + ' · ' + ep.title) +
-            '</b><span>' +
-            esc(
-              ep.guid === selected
-                ? options.current
-                  ? '正在播放'
-                  : '上次观看'
-                : ep.watched
-                  ? '已看'
-                  : ep.ts
-                    ? '看到 ' + clock(ep.ts)
-                    : '未观看',
-            ) +
-            '</span></button>',
-        )
-        .join('') +
+      visible.map(episodeCardHtml).join('') +
       '</div>' +
       (episodes.length ? '' : '<p class="empty">暂无可播放剧集</p>');
     host.querySelector('[data-season]').onchange = (e) => load(e.target.value, true).catch(fail);

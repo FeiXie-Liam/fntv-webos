@@ -73,14 +73,119 @@ test('媒体库在服务端排除单集和季，保留筛选后的总数与翻�
       'Directory',
     ]);
     assert.equal(h.w.requests[0].body.ancestor_guid, 'library');
+    assert.equal(h.w.requests[0].body.exclude_grouped_video, 1);
     assert.match(h.w.document.querySelector('#main').textContent, /1 \/ 3 · 共 49 项/);
     await h.w.document.querySelector('#nextPage').onclick();
     assert.equal(h.w.requests[1].body.page, 2);
+    assert.equal(h.w.requests[1].body.exclude_grouped_video, 1);
     const filter = h.w.document.querySelector('#typeFilter');
     filter.value = 'TV';
     await filter.onchange();
     assert.deepEqual(Array.from(h.w.requests[2].body.tags.type), ['TV']);
     assert.equal(h.w.requests[2].body.page, 1);
+    assert.equal(h.w.requests[2].body.exclude_grouped_video, 1);
+  } finally {
+    h.close();
+  }
+});
+
+test('媒体库与全部影片只展示文件夹集合，集合内视频不占外层卡片和分页总数', async () => {
+  const h = browser();
+  try {
+    h.w.libraryFixture = [
+      { guid: 'folder', type: 'Directory', title: '视频集合' },
+      ...Array.from({ length: 24 }, (_, i) => ({
+        guid: 'video-' + i,
+        type: 'Video',
+        title: '独立视频 ' + i,
+      })),
+      ...Array.from({ length: 30 }, (_, i) => ({
+        guid: 'grouped-' + i,
+        type: 'Video',
+        title: '集合内视频 ' + i,
+        parent_guid: 'folder',
+      })),
+    ];
+    h.evaluate(`api=async(path,body)=>{
+      if(path!=='item/list')throw Error('未知测试请求：'+path);
+      const items=window.libraryFixture.filter(item=>
+        (!body.exclude_grouped_video||item.parent_guid!=='folder')&&
+        (!body.tags?.type||body.tags.type.includes(item.type)));
+      const start=(body.page-1)*body.page_size;
+      return {list:items.slice(start,start+body.page_size),total:items.length};
+    }`);
+    for (const container of [
+      `{guid:'library',title:'影视库',library:true}`,
+      `{title:'全部影片',all:true}`,
+    ]) {
+      await h.evaluate(`route('library',{container:${container}})`);
+      const main = h.w.document.querySelector('#main');
+      assert.equal(main.querySelectorAll('.card').length, 24);
+      assert.equal(main.querySelectorAll('.card .title')[0].textContent, '视频集合');
+      assert.doesNotMatch(main.textContent, /集合内视频/);
+      assert.match(main.textContent, /1 \/ 2 · 共 25 项/);
+      await main.querySelector('#nextPage').onclick();
+      assert.equal(main.querySelectorAll('.card').length, 1);
+      assert.match(main.textContent, /独立视频 23/);
+      assert.match(main.textContent, /2 \/ 2 · 共 25 项/);
+      assert.equal(main.querySelector('#nextPage').disabled, true);
+    }
+    const filter = h.w.document.querySelector('#typeFilter');
+    filter.value = 'Video';
+    await filter.onchange();
+    assert.equal(h.w.document.querySelectorAll('#main .card').length, 24);
+    assert.doesNotMatch(h.w.document.querySelector('#main').textContent, /集合内视频|视频集合/);
+    assert.match(h.w.document.querySelector('.pageInfo').textContent, /1 \/ 1 · 共 24 项/);
+  } finally {
+    h.close();
+  }
+});
+
+test('打开文件夹及嵌套目录展示直属内容，保留单集并可进入视频详情', async () => {
+  const h = browser();
+  try {
+    h.w.requests = [];
+    h.w.directoryFixture = {
+      folder: [
+        { guid: 'video', type: 'Video', title: '集合内视频' },
+        { guid: 'nested', type: 'Directory', title: '子文件夹' },
+        { guid: 'episode', type: 'Episode', title: '集合内单集' },
+      ],
+      nested: [{ guid: 'nested-video', type: 'Video', title: '嵌套视频' }],
+    };
+    h.evaluate(`api=async(path,body)=>{
+      window.requests.push({path,body});
+      if(path==='item/list'){
+        const items=body.parent_guid
+          ?body.exclude_grouped_video?[]:window.directoryFixture[body.parent_guid]
+          :[{guid:'folder',type:'Directory',title:'视频集合'}];
+        const list=items.filter(item=>!body.tags?.type||body.tags.type.includes(item.type));
+        return {list,total:list.length};
+      }
+      if(path==='item/video')return {guid:'video',type:'Video',title:'集合内视频'};
+      if(path==='stream/list/video')return {files:[],video_streams:[]};
+      throw Error('未知测试请求：'+path);
+    }`);
+    await h.evaluate(`route('library',{container:{guid:'library',title:'影视库',library:true}})`);
+    await h.w.document.querySelector('#main .card').onclick();
+    assert.equal(h.w.requests[1].body.parent_guid, 'folder');
+    assert.equal('ancestor_guid' in h.w.requests[1].body, false);
+    assert.equal('exclude_grouped_video' in h.w.requests[1].body, false);
+    assert.equal('tags' in h.w.requests[1].body, false);
+    assert.deepEqual(
+      [...h.w.document.querySelectorAll('#main .card .title')].map((el) => el.textContent),
+      ['集合内视频', '子文件夹', '集合内单集'],
+    );
+    await h.w.document.querySelectorAll('#main .card')[1].onclick();
+    assert.equal(h.w.requests[2].body.parent_guid, 'nested');
+    assert.equal('exclude_grouped_video' in h.w.requests[2].body, false);
+    assert.equal(h.w.document.querySelector('#main .card .title').textContent, '嵌套视频');
+    h.w.document.querySelector('#browseBack').onclick();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(h.w.document.querySelector('#main h1').textContent, '视频集合');
+    await h.w.document.querySelector('#main .card').onclick();
+    assert.equal(h.w.requests.at(-2).path, 'item/video');
+    assert.equal(h.w.document.querySelector('.detail h1').textContent, '集合内视频');
   } finally {
     h.close();
   }

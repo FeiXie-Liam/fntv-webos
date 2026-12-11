@@ -22,24 +22,34 @@ function cancelImages() {
 async function hydrateImages() {
   cancelImages();
   let gen = imageGeneration;
-  let queue = [...document.querySelectorAll('[data-img]')];
+  let queue = [...document.querySelectorAll('[data-img]')].filter((el) => {
+    let r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return false;
+    return r.bottom >= -100 && r.top <= 1250 && r.right >= -350 && r.left <= 2300;
+  });
   async function worker() {
     while (queue.length && gen === imageGeneration) {
       let el = queue.shift();
-      if (el.getBoundingClientRect().top > 1100) continue;
+      let width = el.dataset.imgWidth || '400';
       let ctl = new AbortController();
       imageControllers.add(ctl);
       let timer = setTimeout(() => ctl.abort(), 8000);
       try {
-        let r = await fetch(state.base + '/v/api/v1/sys/img' + el.dataset.img + '?w=400', {
-          headers: { Authorization: state.token },
-          signal: ctl.signal,
-        });
+        let r = await fetch(
+          state.base + '/v/api/v1/sys/img' + el.dataset.img + '?w=' + encodeURIComponent(width),
+          {
+            headers: { Authorization: state.token },
+            signal: ctl.signal,
+          },
+        );
         let b = await r.blob();
         if (b.type.startsWith('image/') && el.isConnected) {
           let u = URL.createObjectURL(b);
+          el.onload = () => {
+            el.dataset.loaded = '1';
+            URL.revokeObjectURL(u);
+          };
           el.src = u;
-          el.onload = () => URL.revokeObjectURL(u);
         }
       } catch (e) {
       } finally {
@@ -113,17 +123,66 @@ function fail(e) {
   notify(e.message || String(e));
   $('#status').textContent = e.message || String(e);
 }
+function focusNoScroll(el) {
+  if (!el) return;
+  try {
+    el.focus({ preventScroll: true });
+  } catch (e) {
+    el.focus();
+  }
+}
 function focusFirst() {
   requestAnimationFrame(() => {
-    let el = $('#main button,#main input,#main select');
-    if (el) el.focus();
+    if (state.restoringFocus) return;
+    let el = $(
+      '#main button:not(:disabled),#main input:not(:disabled),#main select:not(:disabled)',
+    );
+    focusNoScroll(el);
   });
 }
 function setMain(html) {
-  $('#main').innerHTML = html;
-  $('#main').scrollTop = 0;
+  let main = $('#main');
+  main.innerHTML = html;
+  main.scrollTop = 0;
   focusFirst();
   hydrateImages();
+}
+function updateClocks() {
+  let d = new Date(),
+    t = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  let hc = $('#headerClock');
+  if (hc) hc.textContent = t;
+  let pc = $('#playerClock');
+  if (pc) pc.textContent = t;
+}
+function captureFocusTarget() {
+  let el = document.activeElement;
+  if (!el || el === document.body) return null;
+  if (el.id) return { id: el.id };
+  let group = el.closest?.('[data-group]')?.dataset.group;
+  if (group && el.dataset?.item !== undefined) return { group, item: el.dataset.item };
+  if (el.dataset?.item !== undefined) return { item: el.dataset.item };
+  if (el.dataset?.lib !== undefined) return { lib: el.dataset.lib };
+  if (el.dataset?.episodeGuid) return { episodeGuid: el.dataset.episodeGuid };
+  if (el.dataset?.route) return { route: el.dataset.route };
+  return null;
+}
+function restoreFocusTarget(desc) {
+  if (!desc) return false;
+  let target = null;
+  if (desc.id) target = document.getElementById(desc.id);
+  else if (desc.group && desc.item !== undefined)
+    target = $('[data-group="' + desc.group + '"] [data-item="' + desc.item + '"]');
+  else if (desc.item !== undefined) target = $('#main [data-item="' + desc.item + '"]');
+  else if (desc.lib !== undefined) target = $('#main [data-lib="' + desc.lib + '"]');
+  else if (desc.episodeGuid) target = $('#main [data-episode-guid="' + desc.episodeGuid + '"]');
+  else if (desc.route) target = $('[data-route="' + desc.route + '"]');
+  if (target && !target.disabled) {
+    focusNoScroll(target);
+    scrollFocusIntoView(target);
+    return true;
+  }
+  return false;
 }
 async function oldHydrateImages() {
   document.querySelectorAll('[data-img]').forEach(async (el) => {
@@ -140,8 +199,15 @@ async function oldHydrateImages() {
     } catch (e) {}
   });
 }
-function image(path) {
-  return path ? '<img data-img="' + esc(path) + '" alt="">' : '▶';
+function image(path, width) {
+  if (!path) return '▶';
+  return (
+    '<img data-img="' +
+    esc(path) +
+    '"' +
+    (width ? ' data-img-width="' + esc(width) + '"' : '') +
+    ' alt="">'
+  );
 }
 function cards(items) {
   return (
@@ -201,7 +267,9 @@ function remember() {
     container: state.container,
     page: state.page,
     item: state.item,
-    scroll: $('#main').scrollTop,
+    query: state.query,
+    scroll: $('#main')?.scrollTop || 0,
+    focus: captureFocusTarget(),
   });
   if (state.stack.length > 30) state.stack.shift();
 }
@@ -599,6 +667,137 @@ $('#tracks').onclick = () => {
   for (let i = 0; i < a.length; i++) a[i].enabled = i === next;
   notify('音轨 ' + (next + 1) + ' / ' + a.length + ' ' + (a[next].language || ''));
 };
+let lastNavAt = 0;
+function scrollFocusIntoView(el, preRect, rapid = false) {
+  let behavior = rapid ? 'auto' : 'smooth',
+    er = preRect || el.getBoundingClientRect(),
+    scrolled = false;
+  let shelf = el.closest?.('.shelfRow');
+  if (shelf) {
+    let sr = shelf.getBoundingClientRect();
+    if (sr.width > 0 && er.width > 0) {
+      let pad = 72;
+      if (er.left < sr.left + pad || er.right > sr.right - pad) {
+        let targetLeft = Math.max(
+          0,
+          shelf.scrollLeft + (er.left - sr.left) - (sr.width - er.width) / 2,
+        );
+        if (Math.abs(targetLeft - shelf.scrollLeft) > 1) scrolled = true;
+        if (typeof shelf.scrollTo === 'function') shelf.scrollTo({ left: targetLeft, behavior });
+        else shelf.scrollLeft = targetLeft;
+      }
+    }
+  }
+  let main = $('#main');
+  if (main && main.contains(el)) {
+    let mr = main.getBoundingClientRect();
+    if (mr.height > 0 && er.height > 0) {
+      let topMargin = 112,
+        bottomMargin = 64,
+        nextTop = null;
+      if (er.top < mr.top + topMargin) nextTop = main.scrollTop + (er.top - (mr.top + topMargin));
+      else if (er.bottom > mr.bottom - bottomMargin)
+        nextTop = main.scrollTop + (er.bottom - (mr.bottom - bottomMargin));
+      if (nextTop !== null) {
+        nextTop = Math.max(0, nextTop);
+        if (Math.abs(nextTop - main.scrollTop) > 1) scrolled = true;
+        if (typeof main.scrollTo === 'function') main.scrollTo({ top: nextTop, behavior });
+        else main.scrollTop = nextTop;
+      }
+    }
+    return scrolled;
+  }
+  el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  return scrolled;
+}
+function spatialNavigate(root, active, k, rapid = false) {
+  let focusables = [
+    ...root.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled)'),
+  ].filter((el) => {
+    let r = el.getBoundingClientRect();
+    return el.offsetWidth > 0 || r.width > 0;
+  });
+  if (!focusables.length) return;
+  let rect = active?.getBoundingClientRect?.();
+  if (!active || !root.contains(active) || (!active.offsetWidth && !rect?.width)) {
+    let fallback =
+      $('#main button:not(:disabled),#main input:not(:disabled),#main select:not(:disabled)') ||
+      focusables[0];
+    focusNoScroll(fallback);
+    scrollFocusIntoView(fallback, null, rapid);
+    return;
+  }
+  let horizontal = k === 37 || k === 39,
+    activeShelf = horizontal ? active.closest?.('.shelfRow') : null,
+    activeNav = horizontal ? active.closest?.('#nav, header') : null,
+    cx = rect.x + rect.width / 2,
+    cy = rect.y + rect.height / 2,
+    best = null,
+    bestRect = null,
+    bestScore = Infinity;
+  for (let el of focusables) {
+    if (el === active) continue;
+    if (activeShelf && el.closest?.('.shelfRow') !== activeShelf) continue;
+    if (activeNav && !el.closest?.('#nav, header')) continue;
+    let r = el.getBoundingClientRect(),
+      rcx = r.x + r.width / 2,
+      rcy = r.y + r.height / 2,
+      dx = rcx - cx,
+      dy = rcy - cy;
+    if (
+      (k === 37 && (dx >= -2 || r.left >= rect.left - 1)) ||
+      (k === 39 && (dx <= 2 || r.right <= rect.right + 1)) ||
+      (k === 38 && (dy >= -2 || r.top >= rect.top - 1)) ||
+      (k === 40 && (dy <= 2 || r.bottom <= rect.bottom + 1))
+    )
+      continue;
+    let s;
+    if (horizontal) {
+      let overlapY = Math.max(0, Math.min(rect.bottom, r.bottom) - Math.max(rect.top, r.top)),
+        minH = Math.max(1, Math.min(rect.height, r.height)),
+        overlapRatio = overlapY / minH,
+        primaryGap = Math.max(0, k === 39 ? r.left - rect.right : rect.left - r.right),
+        primaryCenter = Math.abs(dx),
+        secondaryGap =
+          overlapY > 0 ? 0 : Math.min(Math.abs(r.top - rect.bottom), Math.abs(rect.top - r.bottom)),
+        secondaryCenter = Math.abs(dy);
+      s =
+        primaryGap * 2 +
+        primaryCenter * 0.4 +
+        secondaryGap * 3 +
+        secondaryCenter * 0.4 -
+        overlapRatio * 140 +
+        (overlapY > 0 ? 0 : 10000);
+    } else {
+      let overlapX = Math.max(0, Math.min(rect.right, r.right) - Math.max(rect.left, r.left)),
+        minW = Math.max(1, Math.min(rect.width, r.width)),
+        overlapRatio = overlapX / minW,
+        primaryGap = Math.max(0, k === 40 ? r.top - rect.bottom : rect.top - r.bottom),
+        primaryCenter = Math.abs(dy),
+        secondaryGap =
+          overlapX > 0 ? 0 : Math.min(Math.abs(r.left - rect.right), Math.abs(rect.left - r.right)),
+        secondaryCenter = Math.abs(dx);
+      s =
+        primaryGap * 5 +
+        primaryCenter * 0.6 +
+        secondaryGap * 1.4 +
+        secondaryCenter * 0.25 -
+        overlapRatio * 160;
+    }
+    if (s < bestScore) {
+      bestScore = s;
+      best = el;
+      bestRect = r;
+    }
+  }
+  if (best) {
+    focusNoScroll(best);
+    if (scrollFocusIntoView(best, bestRect, rapid)) {
+      clearTimeout(state.navImageTimer);
+      state.navImageTimer = setTimeout(hydrateImages, 260);
+    }
+  }
+}
 document.addEventListener('keydown', (e) => {
   let k = e.keyCode;
   if (k === 461 || k === 27) {
@@ -630,44 +829,17 @@ document.addEventListener('keydown', (e) => {
     }
   }
   if (![37, 38, 39, 40].includes(k)) return;
-  if (
-    document.activeElement.tagName === 'SELECT' ||
-    (document.activeElement.tagName === 'INPUT' && [37, 39].includes(k))
-  )
-    return;
+  let active = document.activeElement;
+  if (active?.tagName === 'SELECT' || (active?.tagName === 'INPUT' && [37, 39].includes(k))) return;
   e.preventDefault();
-  let root = $('#player').hidden ? $('#shell') : $('#hud'),
-    active = document.activeElement,
-    rect = active.getBoundingClientRect(),
-    cx = rect.x + rect.width / 2,
-    cy = rect.y + rect.height / 2,
-    best = null,
-    score = Infinity;
-  root.querySelectorAll('button,input,select').forEach((el) => {
-    if (el === active || !el.offsetWidth) return;
-    let r = el.getBoundingClientRect(),
-      dx = r.x + r.width / 2 - cx,
-      dy = r.y + r.height / 2 - cy;
-    if (
-      (k === 37 && dx >= -5) ||
-      (k === 39 && dx <= 5) ||
-      (k === 38 && dy >= -5) ||
-      (k === 40 && dy <= 5)
-    )
-      return;
-    let primary = [37, 39].includes(k) ? Math.abs(dx) : Math.abs(dy),
-      secondary = [37, 39].includes(k) ? Math.abs(dy) : Math.abs(dx),
-      s = primary + secondary * 3;
-    if (s < score) {
-      score = s;
-      best = el;
-    }
-  });
-  if (best) {
-    best.focus();
-    best.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }
+  let now = performance.now(),
+    rapid = e.repeat || now - lastNavAt < 220;
+  lastNavAt = now;
+  let root = $('#player').hidden ? $('#shell') : $('#hud');
+  spatialNavigate(root, active, k, rapid);
 });
+updateClocks();
+setInterval(updateClocks, 15000);
 window.addEventListener('error', (e) => log('jsError', e.message));
 window.fntv = { state, api, play, stop, route, log };
 if (window.webOS)
