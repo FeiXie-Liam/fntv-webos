@@ -1,6 +1,6 @@
 {
   "id": "com.local.fntv",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "vendor": "Local FNTV client",
   "type": "web",
   "main": "index.html",

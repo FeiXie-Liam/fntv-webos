@@ -89,9 +89,15 @@ cards = function (items) {
           '</div><div class="title">' +
           esc((x.tv_title ? x.tv_title + ' · ' : '') + x.title) +
           '</div><div class="meta">' +
-          esc(x.release_date?.slice(0, 4) || typeLabels[x.type] || x.type) +
-          ' ' +
-          esc((x.media_stream?.resolutions || []).join(' / ')) +
+          esc(
+            x.resumeLabel ||
+              [
+                x.release_date?.slice(0, 4) || typeLabels[x.type] || x.type,
+                (x.media_stream?.resolutions || []).join(' / '),
+              ]
+                .filter(Boolean)
+                .join(' '),
+          ) +
           (x.ts ? ' · ' + clock(x.ts) : '') +
           '</div></button>',
       )
@@ -116,6 +122,7 @@ async function home(gen) {
       page: 1,
       page_size: 12,
       exclude_folder: 1,
+      tags: { type: ['Movie', 'TV', 'Video'] },
       sort_column: 'create_time',
       sort_type: 'DESC',
     }),
@@ -123,8 +130,9 @@ async function home(gen) {
     api('mediadb/list'),
   ]);
   if (gen !== routeGeneration) return;
-  let items = recent.list || [],
-    continueList = (history || []).slice(0, 6);
+  const items = recent.list || [],
+    continueList = (await historyCards(history, () => gen === routeGeneration)).slice(0, 6);
+  if (gen !== routeGeneration) return;
   setMain(
     '<div class="homeTitle"><h1>飞牛影视</h1><span class="muted">你的家庭影音库</span></div>' +
       (continueList.length ? '<h2>继续观看</h2>' + groupCards(continueList, 'continue') : '') +
@@ -145,7 +153,7 @@ async function home(gen) {
       groupCards(items, 'recent'),
   );
   groupWire(items, 'recent');
-  groupWire(continueList, 'continue');
+  wireHistoryCards(continueList, document.querySelector('[data-group="continue"]'));
   document.querySelectorAll('[data-lib]').forEach(
     (b) =>
       (b.onclick = () => {
@@ -200,6 +208,7 @@ async function browse(r, opts, gen) {
   if (state.container && !state.container.all)
     body[state.container.library ? 'ancestor_guid' : 'parent_guid'] = state.container.guid;
   if (selectedType) body.tags = { type: [selectedType] };
+  else if (r === 'library') body.tags = { type: libraryItemTypes };
   let data = await api(r === 'favorites' ? 'favorite/list' : 'item/list', body);
   if (gen !== routeGeneration) return;
   let items = data?.list || [],
@@ -253,10 +262,10 @@ route = async function (r, opts = {}) {
     setMain('<div class="empty">正在加载…</div>');
     if (r === 'home') return await home(gen);
     if (r === 'history') {
-      let list = await api('play/list');
+      const list = await historyCards(await api('play/list'), () => gen === routeGeneration);
       if (gen !== routeGeneration) return;
       setMain('<h1>播放记录</h1>' + (list?.length ? cards(list) : empty('还没有播放记录')));
-      wireCards(list || []);
+      wireHistoryCards(list, $('#main'));
       return;
     }
     await browse(r, opts, gen);

@@ -376,6 +376,7 @@ saveProgress = async function () {
   }
 };
 stop = async function () {
+  const stoppedAt = video.currentTime;
   await saveProgress();
   state.generation++;
   cleanupVideo();
@@ -398,7 +399,10 @@ stop = async function () {
     relaySubscription.cancel();
     relaySubscription = null;
   }
-  if (!state.detailNavigator) $('#play')?.focus();
+  if (typeof updateHistoryResume === 'function') updateHistoryResume(last, stoppedAt);
+  if (!state.detailNavigator)
+    (state.playReturnFocus?.isConnected ? state.playReturnFocus : $('#play'))?.focus();
+  state.playReturnFocus = null;
 };
 async function loadSubtitle(guid) {
   subtitleCues = [];
