@@ -15,6 +15,7 @@
     <img src="https://img.shields.io/badge/NAS%20部署-无需插件%20%2F%20Docker-success" alt="无需 NAS 插件或 Docker" />
   </p>
   <p>
+    <a href="#界面预览">界面预览</a> ·
     <a href="#为什么选择本项目">为什么选择本项目</a> ·
     <a href="#核心特性">核心特性</a> ·
     <a href="#工作原理">工作原理</a> ·
@@ -29,6 +30,45 @@
 
 > [!NOTE]
 > 本项目为社区开源项目，与飞牛（fnOS）、FNTV 及 LG 官方均无隶属关系。自有代码采用 [MIT 许可证](LICENSE)，内置第三方组件保留其各自开源协议，详见 [第三方组件说明](THIRD_PARTY_NOTICES.md)。
+
+---
+
+## 界面预览
+
+> 以下截图均采集自 **LG OLED42C5 / webOS 10.2** 实机运行的 `v0.7.0` 界面（1920×1080 电视大屏视图，海报与元数据均直连读取自飞牛影视服务端）：
+
+<p align="center">
+  <img src="docs/images/screenshots/home.jpg" width="100%" alt="首页：影院级 Hero 焦点横幅、继续观看卡片与媒体库入口" />
+  <br />
+  <sub><b>影院级首页</b>：Hero 焦点横幅直达续播与详情 · 「继续观看」16:9 暗角叠层卡片带播放进度条 · 下方直达各媒体库入口</sub>
+</p>
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/screenshots/library.jpg" width="100%" alt="媒体库：无边界海报墙与类型排序筛选" />
+      <br />
+      <sub><b>媒体库海报墙与筛选</b><br />支持按影片类型筛选与排序，文件夹集合外层折叠展示并可逐层下钻</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/screenshots/detail.jpg" width="100%" alt="详情页：全幅柔焦背板、规格徽章与多季分组选集" />
+      <br />
+      <sub><b>影片详情与多季选集</b><br />全幅柔焦背板、分辨率与 HDR 徽章、每 30 集自动分组及历史集快速定位</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/screenshots/player-hud.jpg" width="100%" alt="播放器 HUD：技术规格药丸、时间轴与 10 个遥控器快捷控制图标" />
+      <br />
+      <sub><b>影院级播放控制栏（HUD）</b><br />实时显示分辨率/编码/HDR/解码方式与倍速状态，支持隐栏方向键快进与连续预览</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/screenshots/player-panel.jpg" width="100%" alt="播放端交互抽屉：0.5x 至 2x 倍速选择面板" />
+      <br />
+      <sub><b>播放端右侧交互抽屉</b><br />全屏播放叠加半透明毛玻璃抽屉，支持 0.5×–2× 倍速、音轨、外挂/内嵌字幕及解码模式切换</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
