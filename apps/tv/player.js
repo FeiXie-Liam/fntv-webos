@@ -184,6 +184,7 @@ async function loadPlayback(resume) {
   p.transport = 'direct';
   p.playLink = path;
   if (generation !== state.generation) return;
+  if (typeof attachLocalAudio === 'function') attachLocalAudio(p, resume);
   const src = document.createElement('source');
   src.src = mediaUrl(path);
   src.type =
@@ -213,7 +214,6 @@ async function loadPlayback(resume) {
       hud();
     }
   }, 30000);
-  if (typeof attachLocalAudio === 'function') attachLocalAudio(p);
   video.play().catch((e) => {
     if (e.name !== 'AbortError') fail(e);
   });

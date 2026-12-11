@@ -55,6 +55,15 @@ class MatroskaReader {
   }
   async init() {
     if (this.meta) return this.meta;
+    if (!this.metadataPromise)
+      this.metadataPromise = this.loadMetadata().catch((e) => {
+        this.metadataPromise = null;
+        throw e;
+      });
+    return this.metadataPromise;
+  }
+  async loadMetadata() {
+    if (this.meta) return this.meta;
     const head = await this.range(0, 256 * 1024);
     const segment = elements(head).find((e) => e.id === 0x18538067);
     if (!segment) throw Error('Not a Matroska file');
@@ -94,12 +103,33 @@ class MatroskaReader {
         let num = byId(tracks.b, t, 0xd7),
           type = byId(tracks.b, t, 0x83),
           codec = byId(tracks.b, t, 0x86);
-        if (num && type && codec)
+        if (num && type && codec) {
+          const duration = byId(tracks.b, t, 0x23e383),
+            delay = byId(tracks.b, t, 0x56aa),
+            audio = byId(tracks.b, t, 0xe1),
+            frequency = audio && byId(tracks.b, audio, 0xb5),
+            channels = audio && byId(tracks.b, audio, 0x9f),
+            encoding = byId(tracks.b, t, 0x6d80),
+            entry = encoding && byId(tracks.b, encoding, 0x6240),
+            compression = entry && byId(tracks.b, entry, 0x5034),
+            algorithm = compression && byId(tracks.b, compression, 0x4254),
+            settings = compression && byId(tracks.b, compression, 0x4255);
           trackList.push({
             number: value(tracks.b, num),
             type: value(tracks.b, type),
             codec: tracks.b.toString('utf8', codec.data, codec.end),
+            defaultDuration: duration ? value(tracks.b, duration) / 1e9 : 0,
+            codecDelay: delay ? value(tracks.b, delay) / 1e9 : 0,
+            sampleRate: frequency
+              ? frequency.size === 8
+                ? tracks.b.readDoubleBE(frequency.data)
+                : tracks.b.readFloatBE(frequency.data)
+              : 48000,
+            channels: channels ? value(tracks.b, channels) : 2,
+            compression: compression ? (algorithm ? value(tracks.b, algorithm) : 0) : null,
+            headerStrip: settings ? tracks.b.subarray(settings.data, settings.end) : null,
           });
+        }
       }
     const cues = await load(0x1c53bb6b, 16 * 1024 * 1024),
       points = [];
@@ -120,7 +150,12 @@ class MatroskaReader {
         }
       }
     points.sort((a, b) => a.time - b.time);
-    this.meta = { scale, tracks: trackList, points };
+    this.meta = {
+      scale,
+      tracks: trackList,
+      points,
+      segmentEnd: Number.isSafeInteger(segment.end) ? segment.end : Number.MAX_SAFE_INTEGER,
+    };
     return this.meta;
   }
   async subtitles(trackIndex, time) {
