@@ -32,7 +32,6 @@ export default [
       'node_modules/**',
       'third_party/**',
       'packages/**',
-      'artifacts/**',
     ],
   },
   js.configs.recommended,

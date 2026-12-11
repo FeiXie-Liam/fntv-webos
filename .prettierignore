@@ -7,6 +7,5 @@ dist/
 third_party/
 packages/audio-decoder/prebuilt/
 packages/audio-decoder/reference/
-artifacts/baseline/
 test/fixtures/
 pnpm-lock.yaml

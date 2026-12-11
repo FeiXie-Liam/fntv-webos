@@ -6,7 +6,7 @@
 
 提交应围绕单一改动，使用中文说明目的。PR 写明触发条件、修复后的行为、自动测试、实机结果和限制。不要把工程化、重构和播放实验混成一个无法回退的提交。
 
-提交前运行 `pnpm check`、`pnpm verify:baseline`、`pnpm build`、`pnpm verify:artifacts`。播放链路变更必须记录相关实机测试；没有设备时明确说明尚未实测，不能宣称 HDR 或硬解通过。
+提交前运行 `pnpm check`、`pnpm build`、`pnpm verify:artifacts`。涉及版本发布时需同步在 `docs/releases/` 新增对应版本说明文件并更新 `CHANGELOG.md`。播放链路变更必须记录相关实机测试；没有设备时明确说明尚未实测，不能宣称 HDR 或硬解通过。
 
 使用虚构账号、`example.test` 与自制测试音视频。删除日志中的令牌、地址、用户名、媒体路径和签名参数。不要上传私人电影、原始 APK、设备密钥或受限第三方文件。
 

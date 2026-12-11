@@ -1,50 +1,159 @@
 # 飞牛影视 · LG webOS 客户端
 
-面向中国大陆 LG 电视与飞牛 NAS（fnOS）用户的非官方客户端，使用遥控器浏览飞牛影视媒体库，并在电视本地播放。客户端及本地播放服务随 IPK 一起安装，无需额外部署 NAS 插件或 Docker 服务。
+[![Release](https://img.shields.io/github/v/release/FeiXie-Liam/fntv-webos)](https://github.com/FeiXie-Liam/fntv-webos/releases)
+[![CI](https://github.com/FeiXie-Liam/fntv-webos/actions/workflows/ci.yml/badge.svg)](https://github.com/FeiXie-Liam/fntv-webos/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-本项目与飞牛、FNTV 和 LG 无隶属关系。自有代码采用 MIT 许可证，第三方组件保留各自许可证。
+面向 LG webOS 电视与飞牛 NAS（fnOS）用户的非官方飞牛影视客户端。使用电视遥控器即可浏览飞牛影视媒体库，并在电视本地直接播放视频与兼容音轨。
 
-## 当前版本
+客户端界面与电视本地播放转发服务打包在同一个 `.ipk` 安装包中，**无需在飞牛 NAS 上额外安装插件、部署 Docker 或开启 SSH**。
 
-Git 保留 **0.5.0** 回退基线；当前修复版为 **0.5.5**，改进电视本地兼容音频、4K SDR 倍速和连续快进快退。版本差异见 [变更记录](CHANGELOG.md)。
+> [!NOTE]
+> 本项目为社区开源项目，与飞牛（fnOS）、FNTV 及 LG 官方均无隶属关系。自有代码采用 [MIT 许可证](LICENSE)，内置第三方组件保留其各自开源协议，详见 [第三方组件说明](THIRD_PARTY_NOTICES.md)。
 
-公开源码移除了开发设备专用的默认服务器地址，首次使用时请填写自己的飞牛影视地址。账户密码、登录令牌、电视 SSH 密钥、Android 安装包及私人影片均不纳入仓库。
+---
 
-原始 0.5.0 安装包在本机工作区单独保留；校验值及公开基线的来源见 [版本基线记录](docs/baseline-v0.5.0.json)。
+## 核心特性
 
-## 已有功能与限制
+- **完整媒体库体验**：支持首页推荐、媒体库分类浏览、全局搜索、播放记录与断点续播、收藏夹、多季切换、分集缩略图以及每 30 集自动分组（适配长篇剧集）。
+- **电视遥控器原生交互**：针对 LG 电视方向键、确认键、返回键及媒体快捷键优化焦点导航；播放控制栏支持自动隐藏，隐栏状态下左右键可直接快进/快退。
+- **原画硬解与 HDR 保留**：默认调用 LG 原生播放器播放原片，保留原视频编码与 HDR / Dolby Vision 信息，不触发 NAS 视频转码。
+- **电视本地兼容音频解码**：内置基于 FFmpeg WASM 的本地音频解码引擎与电视本地转发服务，支持在电视内解码 DTS / TrueHD 兼容音轨（输出立体声 PCM）并与画面同步。
+- **可选软件视频解码**：对支持 WebCodecs 的电视与 1080p 及以下 SDR H.264 片源，可在播放菜单中手动切换软件解码。
+- **字幕与倍速控制**：支持外挂及内嵌文本字幕（SRT / ASS），支持字幕字号与时间偏移调节，支持 SDR 片源 0.5×–2× 倍速播放（带音高保持）。
+- **隐私安全**：仓库与安装包均不内置任何服务器地址或账号信息；密码不持久化保存，登录令牌仅保存在电视本地存储。
 
-- 媒体库、搜索、播放记录、收藏、选季、分集缩略图和每 30 集分组。
-- 上一集、下一集、字幕、音轨及倍速菜单，针对遥控器导航优化。
-- LG 原生视频播放，以及电视内的 DTS/TrueHD 兼容音频解码。
-- 按电视实际能力探测 SDR H.264、HEVC、VP9、AV1 的软件解码，分辨率最高为 4K；性能不足时明确提示并恢复硬解。
+---
 
-HDR 当前固定为 1×；兼容音频输出立体声 PCM，不提供 DTS/TrueHD/Atmos 位流直通。0.5.2 在当前电视上已确认改善 HDR 起播音画同步，**尚未保证所有片源在 500 ms 内音画同步起播或跳转**。当前实机验证范围为 LG OLED42C5 / webOS SDK 10.2，不能据此保证所有 LG 型号和片源均兼容。
+## 兼容性与已知限制
 
-## 安装到 LG 电视
+| 项目           | 当前状态与说明                                                                      |
+| -------------- | ----------------------------------------------------------------------------------- |
+| **已实测设备** | LG OLED42C5 / webOS SDK 10.2（其他 LG webOS 机型欢迎社区测试反馈）                  |
+| **HDR 播放**   | 通过 LG 原生播放器硬解；HDR 倍速固定为 `1×`                                         |
+| **兼容音频**   | 支持 DTS / TrueHD 在电视内解码为 48 kHz 立体声 PCM；暂不支持 Atmos 或多声道位流直通 |
+| **字幕支持**   | 支持外挂与内嵌文本字幕（SRT / ASS）；暂不支持 PGS 等位图字幕                        |
+| **软件解码**   | 仅适用于支持 WebCodecs 的设备且限于 1080p 及以下 SDR H.264 片源                     |
 
-1. 在 LG 电视安装并打开 Developer Mode（开发者模式），使用 LG 开发者账户登录，开启开发者模式与 Key Server，按提示重启。
-2. 让电脑、电视与飞牛 NAS 位于可互访的网络中。在 [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop) 中添加电视，输入电视地址和开发者模式显示的配对信息。
-3. 从本项目 Releases 下载 `.ipk`，使用 Dev Manager 的安装按钮选择该文件。若自行构建，安装 `dist` 下的 IPK。
-4. 在电视打开“FNTV 电视”，填写自己的飞牛影视服务器地址、用户名与密码。例如 `http://nas.example.test:5666`；应用会自动按服务根地址连接，不必填写 `/v`。
-5. 使用方向键选择、确认键进入、返回键返回。开发者模式有有效期，请按 LG 提示续期；到期可能移除侧载应用。
+更多细节请查阅 [已知问题](docs/已知问题.md)。
 
-播放控件隐藏时，长按左右键可连续预览目标进度，松手后跳转。测速校验不会自动把选择的倍速改回 1×。
+---
 
-无需在 NAS 上额外启用 SSH 或安装转码服务。密码不持久保存，登录令牌保存在电视；退出账户可清除。
+## 下载与安装到 LG 电视
 
-## 开发与贡献
+### 准备工作
 
-使用 Node.js 24、pnpm 11.25.0 与 Git LFS。完整步骤见 [开发指南](docs/开发指南.md)，贡献方式见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+1. 在 LG 电视应用商店安装并打开 **Developer Mode（开发者模式）**，登录 LG 开发者账号。
+2. 在电视端开启 **Dev Mode Status** 与 **Key Server**，按系统提示重启电视。
+3. 在电脑安装 [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop)，确保电脑、LG 电视与飞牛 NAS 处于同一可互访网络中，并在 Dev Manager 中完成电视配对连接。
+
+### 安装步骤
+
+1. 前往本项目的 [GitHub Releases](https://github.com/FeiXie-Liam/fntv-webos/releases) 页面，下载最新版本的 `.ipk` 安装包（例如 `com.local.fntv_0.5.2_all.ipk`）。
+   - 可选：下载同页附带的 `SHA256SUMS` 校验安装包完整性。
+2. 打开 **webOS Dev Manager**，选择已连接的电视，点击安装并选中下载的 `.ipk` 文件（已有旧版本时可直接覆盖安装升级）。
+3. 安装完成后，在 LG 电视应用列表打开 **FNTV 电视**。
+4. 首次使用时输入你自己的飞牛影视服务器地址（例如 `http://nas.example.test:5666`，无需手动添加 `/v`）、用户名与密码即可登录使用。
+
+> [!TIP]
+> LG 开发者模式存在有效期限制，请定期在电视端续期；若到期未续期，系统可能会自动清理侧载应用。
+
+---
+
+## 使用说明（遥控器操作）
+
+### 媒体库浏览
+
+- **方向键**：在顶部导航、海报卡片、筛选条件及剧集分组之间移动焦点。
+- **确认键（OK）**：进入影片详情、打开目录或开始播放。
+- **返回键（Back）**：返回上一页面或退出当前弹窗。
+
+### 播放器操作
+
+| 场景             | 按键                       | 功能                                                                              |
+| ---------------- | -------------------------- | --------------------------------------------------------------------------------- |
+| **控制栏隐藏时** | `左 / 右` 或 `快退 / 快进` | 后退 / 前进 15 秒                                                                 |
+| **控制栏隐藏时** | `确认 / 上 / 下`           | 唤出播放控制栏并定位焦点                                                          |
+| **控制栏隐藏时** | `播放 / 暂停`              | 直接继续播放或暂停                                                                |
+| **控制栏隐藏时** | `停止`                     | 直接退出播放并返回详情页                                                          |
+| **控制栏隐藏时** | `返回`                     | 弹出退出播放确认框                                                                |
+| **控制栏显示时** | `方向键`                   | 切换控制栏按钮（暂停/播放、上下集、选集、跳转时间、字幕、音轨、倍速、解码方式等） |
+| **控制栏显示时** | `返回`                     | 隐藏控制栏（或在子菜单中关闭当前菜单）                                            |
+
+---
+
+## 版本更新说明
+
+每个正式版本均会在 GitHub Releases 附带完整安装文件与变更详情：
+
+- 浏览所有发布版本与 `.ipk` 下载：[GitHub Releases](https://github.com/FeiXie-Liam/fntv-webos/releases)
+- 查看各版本详细更新说明文件：[docs/releases/](docs/releases/)
+- 查看版本变更总览：[CHANGELOG.md](CHANGELOG.md)
+
+---
+
+## 本地开发与自行构建
+
+### 环境要求
+
+- **Node.js**：24.x
+- **包管理器**：pnpm `11.25.0`
+- **版本控制**：Git 与 Git LFS（用于拉取预编译 WASM 与第三方源码归档）
+
+### 快速开始
 
 ```sh
+git clone https://github.com/FeiXie-Liam/fntv-webos.git
+cd fntv-webos
+git lfs install
+git lfs pull
+corepack enable
+corepack prepare pnpm@11.25.0 --activate
 pnpm install --frozen-lockfile
-pnpm check
-pnpm verify:baseline
-pnpm build
-pnpm verify:artifacts
 ```
 
-交付目录 `dist` 包含安装包、SHA-256 校验文件和构建记录。0.5.0 回退包由 Git LFS 保存在 `artifacts/baseline`。第三方组件、源码归档和许可证见 [第三方说明](THIRD_PARTY_NOTICES.md)。
+### 常用命令
 
-更多信息：[架构说明](docs/架构说明.md) · [测试说明](docs/测试说明.md) · [已知问题](docs/已知问题.md) · [发布流程](docs/发布流程.md) · [工程实践依据](docs/工程实践依据.md) · [获取帮助](SUPPORT.md)。
+```sh
+# 运行格式检查、ESLint、单元测试与工程结构校验
+pnpm check
+
+# 打包生成 dist/*.ipk、SHA256SUMS 与 build-manifest.json
+pnpm build
+
+# 校验生成的 IPK 包内文件与完整性
+pnpm verify:artifacts
+
+# 安装与启动到已通过 ares-setup-device 配置的电视设备
+pnpm device:install <设备名>
+pnpm device:launch <设备名>
+```
+
+### 目录结构
+
+| 路径                          | 用途                                                       |
+| ----------------------------- | ---------------------------------------------------------- |
+| `apps/tv`                     | webOS 前端应用（界面、播放器、字幕、音轨与遥控器交互）     |
+| `services/media`              | 随 IPK 一同安装的电视本地鉴权转发与 Matroska 读取服务      |
+| `packages/audio-decoder`      | FFmpeg 音频解码 WASM 的绑定源码、构建脚本与预编译产物      |
+| `third_party`                 | 第三方库、许可证文本及对应上游源码归档                     |
+| `config/vendor-manifest.json` | 第三方依赖的来源、版本、许可证、SHA-256 校验与打包路径清单 |
+| `scripts`                     | 打包、校验及设备部署脚本                                   |
+| `test`                        | 自动化单元测试与界面回归测试                               |
+| `docs`                        | 架构、开发、测试、发布流程及各版本说明文档                 |
+
+---
+
+## 相关文档与反馈
+
+- **项目文档**：[开发指南](docs/开发指南.md) · [架构说明](docs/架构说明.md) · [测试说明](docs/测试说明.md) · [已知问题](docs/已知问题.md) · [发布流程](docs/发布流程.md) · [工程实践依据](docs/工程实践依据.md)
+- **社区协作**：[参与贡献](CONTRIBUTING.md) · [获取帮助](SUPPORT.md) · [安全政策](SECURITY.md) · [行为准则](CODE_OF_CONDUCT.md)
+
+遇到问题或有功能建议时，请通过 [GitHub Issues](https://github.com/FeiXie-Liam/fntv-webos/issues) 提交中文反馈（提交日志前请务必清除服务器地址、令牌与账号等敏感信息）。
+
+---
+
+## 开源协议
+
+- 本项目自有代码采用 [MIT License](LICENSE) 开源。
+- 第三方组件及其对应上游源码和许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 [apps/tv/THIRD_PARTY_NOTICES.md](apps/tv/THIRD_PARTY_NOTICES.md)。
