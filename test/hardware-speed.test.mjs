@@ -4,6 +4,10 @@ import { readFileSync } from 'node:fs';
 import { ui } from './ui-harness.mjs';
 import { at } from '../scripts/lib/project.mjs';
 
+const B = new Function(
+  readFileSync(at('third_party/mediabunny/mediabunny.js'), 'utf8') + '\nreturn Mediabunny;',
+)();
+
 function setup() {
   const h = ui();
   h.w.VideoDecoder = function () {};
@@ -95,9 +99,6 @@ test('硬解倍速只调整压缩包的时间戳，保留字节和 B 帧解码�
 
 test('真实 MP4 的压缩包缓存后仍可从同一轨道继续读取', async () => {
   const h = setup();
-  const B = new Function(
-    readFileSync(at('third_party/mediabunny/mediabunny.js'), 'utf8') + '\nreturn Mediabunny;',
-  )();
   const input = new B.Input({
     source: new B.BufferSource(readFileSync(at('test/fixtures/synthetic-avc.mp4'))),
     formats: B.ALL_FORMATS,
@@ -141,6 +142,82 @@ test('缓冲内跳转复用同一播放器且立即设置目标时间', async ()
     assert.equal(engine.transition, undefined);
   } finally {
     h.close();
+  }
+});
+
+test('十秒关键帧间隔可持续输出分段，播放与跳转后不被六秒送包窗口锁死', async () => {
+  for (const start of [0, 10]) {
+    const h = setup();
+    const input = new B.Input({
+      source: new B.BufferSource(readFileSync(at('test/fixtures/synthetic-long-gop.mp4'))),
+      formats: B.ALL_FORMATS,
+    });
+    let deadline;
+    try {
+      const track = await input.getPrimaryVideoTrack(),
+        config = await track.getDecoderConfig(),
+        sink = new B.EncodedPacketSink(track),
+        first = await sink.getKeyPacket(start),
+        fragments = [];
+      h.w.testStart = start;
+      h.evaluate(
+        `playbackRate=1;state.play={v:{duration:34}};window.engineForTest=new HardwareRatePlayback(state.play,window.testStart);engineForTest.origin=window.testStart;engineForTest.started=true;nativeVideo.currentTime=9.8`,
+      );
+      const engine = h.w.engineForTest,
+        source = new B.EncodedVideoPacketSource(track.codec),
+        target = new B.BufferTarget(),
+        output = new B.Output({
+          format: new B.Mp4OutputFormat({
+            fastStart: 'fragmented',
+            minimumFragmentDuration: 0.4,
+            onMoof(data, position, timestamp) {
+              fragments.push(timestamp);
+            },
+          }),
+          target,
+        });
+      output.addVideoTrack(source);
+      engine.output = output;
+      engine.mediaSource = { readyState: 'open', endOfStream() {} };
+      await output.start();
+      await Promise.race([
+        engine.pump(sink, first, source, config),
+        new Promise((resolve, reject) => {
+          deadline = setTimeout(
+            () => reject(Error('长 GOP 在下一关键帧前被限流，无法输出下一分段')),
+            500,
+          );
+        }),
+      ]);
+      assert.ok(fragments.length >= (start === 0 ? 4 : 3));
+      const remuxed = new B.Input({
+        source: new B.BufferSource(target.buffer),
+        formats: B.ALL_FORMATS,
+      });
+      try {
+        const resultTrack = await remuxed.getPrimaryVideoTrack(),
+          resultSink = new B.EncodedPacketSink(resultTrack),
+          original = sink.packets(first),
+          result = resultSink.packets();
+        let count = 0;
+        for await (const packet of result) {
+          const originalPacket = (await original.next()).value;
+          assert.deepEqual(packet.data, originalPacket.data, '原始视频压缩字节保持不变');
+          assert.ok(
+            Math.abs(packet.timestamp - (originalPacket.timestamp - first.timestamp)) < 0.001,
+          );
+          count++;
+        }
+        assert.equal(count, (34 - start) * 8);
+      } finally {
+        remuxed.dispose();
+      }
+    } finally {
+      clearTimeout(deadline);
+      h.w.engineForTest.disposed = true;
+      input.dispose();
+      h.close();
+    }
   }
 });
 
@@ -264,6 +341,42 @@ test('高码率跳转等待数据时允许补足启动缓冲，避免限流与 s
     assert.equal(appends, 1);
   } finally {
     clearTimeout(deadline);
+    h.close();
+  }
+});
+
+test('长 GOP 送包放开后仍按实际缓冲背压，播放推进或取消时正确结束等待', async () => {
+  const h = setup();
+  try {
+    const video = h.w.document.querySelector('#video');
+    Object.defineProperty(video, 'readyState', { value: 4 });
+    video.currentTime = 0.5;
+    h.evaluate(
+      `state.play={v:{duration:600,bps:8000000}};window.engineForTest=new HardwareRatePlayback(state.play,0);engineForTest.origin=0;engineForTest.started=true`,
+    );
+    const engine = h.w.engineForTest,
+      sb = new h.w.EventTarget();
+    let appends = 0;
+    sb.buffered = { length: 1, start: () => 0, end: () => 12 };
+    sb.appendBuffer = () => {
+      appends++;
+      queueMicrotask(() => sb.dispatchEvent(new h.w.Event('updateend')));
+    };
+    engine.sourceBuffer = sb;
+    const writing = engine.append(new Uint8Array([1, 2, 3]));
+    await h.clock.tickAsync(100);
+    assert.equal(appends, 0, '已有足够缓冲时不继续追加');
+    video.currentTime = 10;
+    await h.clock.tickAsync(20);
+    await writing;
+    assert.equal(appends, 1);
+    video.currentTime = 0.5;
+    const cancelled = assert.rejects(engine.append(new Uint8Array([4])), /分段已取消/);
+    engine.generation++;
+    await h.clock.tickAsync(20);
+    await cancelled;
+    assert.equal(appends, 1, '旧时间线取消后不再追加');
+  } finally {
     h.close();
   }
 });

@@ -527,17 +527,8 @@ class HardwareRatePlayback {
       // HEVC CRA 后可能带有时间早于 CRA 的 RASL 帧。不能把负时间戳交给 MSE，
       // 否则它会重新要求随机访问帧，并丢弃直到下一个关键帧的整个片段。
       if (packet.timestamp < remux.origin - 0.000001) continue;
-      while (
-        !this.disposed &&
-        remux.generation === this.generation &&
-        packet.timestamp >
-          (remux.control && this.transition === remux.control
-            ? remux.control.position
-            : this.currentTime) +
-            (this.started ? 6 * remux.rate : 30)
-      )
-        await new Promise((r) => setTimeout(r, 20));
-      if (this.disposed || remux.generation !== this.generation) return;
+      // 封装器要读到后续关键帧才能输出完整分段。不能按未输出包的 PTS 限流，
+      // 否则长 GOP 会在缓冲耗尽后永远等不到下一段；背压由 append 的实际缓冲控制。
       try {
         await source.add(
           packet.clone({
