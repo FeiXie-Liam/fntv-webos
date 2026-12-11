@@ -1,7 +1,7 @@
 {
-  "id": "com.local.fntv",
+  "id": "org.fntv.webos",
   "version": "0.6.2",
-  "vendor": "Local FNTV client",
+  "vendor": "FNTV webOS Community",
   "type": "web",
   "main": "index.html",
   "title": "FNTV 电视",

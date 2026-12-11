@@ -14,7 +14,7 @@
 
 ## 安装与升级
 
-- 从本页 Release 附件下载 `com.local.fntv_X.Y.Z_all.ipk`。
+- 从本页 Release 附件下载 `org.fntv.webos_X.Y.Z_all.ipk`。
 - 使用 [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop) 或 `ares-install` 安装，已有旧版本可直接覆盖升级。
 - 如需校验安装包完整性，可核对附件中的 `SHA256SUMS`。
 

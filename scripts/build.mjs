@@ -30,7 +30,7 @@ const sourceFiles = [
 const manifest = {
   version: app.version,
   appId: app.id,
-  serviceId: 'com.local.fntv.service',
+  serviceId: 'org.fntv.webos.service',
   gitCommit: run('git', ['rev-parse', 'HEAD']),
   dirty: run('git', ['status', '--porcelain']).length > 0,
   node: process.version,

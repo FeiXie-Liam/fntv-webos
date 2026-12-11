@@ -1,9 +1,9 @@
 {
-  "id": "com.local.fntv.service",
+  "id": "org.fntv.webos.service",
   "description": "Local media byte relay for FNTV",
   "services": [
     {
-      "name": "com.local.fntv.service",
+      "name": "org.fntv.webos.service",
       "description": "Authenticated native media relay",
       "commands": [{ "name": "configure" }, { "name": "status" }, { "name": "clear" }]
     }

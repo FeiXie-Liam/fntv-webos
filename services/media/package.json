@@ -1,5 +1,5 @@
 {
-  "name": "com.local.fntv.service",
+  "name": "org.fntv.webos.service",
   "version": "0.1.1",
   "main": "service.js"
 }

@@ -188,7 +188,7 @@ function panel(title, html, footer = true) {
 function serviceCall(method, parameters = {}, subscribe = false) {
   return new Promise((resolve, reject) => {
     let settled = false;
-    let call = webOS.service.request('luna://com.local.fntv.service', {
+    let call = webOS.service.request('luna://org.fntv.webos.service', {
       method,
       parameters,
       subscribe,

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { at, json, hash, files } from './lib/project.mjs';
 import { ipkFiles } from './lib/ipk.mjs';
 const manifest = await json('dist/build-manifest.json');
-assert.match(manifest.filename, /^com\.local\.fntv_\d+\.\d+\.\d+_all\.ipk$/);
+assert.match(manifest.filename, /^org\.fntv\.webos_\d+\.\d+\.\d+_all\.ipk$/);
 const bytes = await readFile(at(`dist/${manifest.filename}`));
 assert.equal(hash(bytes), manifest.sha256);
 for (const line of (await readFile(at('dist/SHA256SUMS'), 'utf8')).trim().split('\n')) {
@@ -13,8 +13,8 @@ for (const line of (await readFile(at('dist/SHA256SUMS'), 'utf8')).trim().split(
 }
 const payload = ipkFiles(bytes);
 for (const [folder, prefix] of [
-  ['build/tv', 'usr/palm/applications/com.local.fntv/'],
-  ['build/service', 'usr/palm/services/com.local.fntv.service/'],
+  ['build/tv', 'usr/palm/applications/org.fntv.webos/'],
+  ['build/service', 'usr/palm/services/org.fntv.webos.service/'],
 ]) {
   for (const path of await files(folder)) {
     const key = prefix + path.slice(folder.length + 1);
@@ -26,11 +26,11 @@ for (const [folder, prefix] of [
     );
   }
 }
-const prefix = 'usr/palm/applications/com.local.fntv/';
+const prefix = 'usr/palm/applications/org.fntv.webos/';
 const app = JSON.parse(payload.get(prefix + 'appinfo.json'));
 assert.equal(app.id, manifest.appId);
 assert.equal(app.version, manifest.version);
-const service = JSON.parse(payload.get('usr/palm/services/com.local.fntv.service/services.json'));
+const service = JSON.parse(payload.get('usr/palm/services/org.fntv.webos.service/services.json'));
 assert.equal(service.id, manifest.serviceId);
 for (const key of payload.keys())
   assert.ok(
