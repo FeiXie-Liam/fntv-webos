@@ -327,7 +327,6 @@ play = async function (guid, start) {
       streams.audio_streams.find(
         (x) => x.guid === info.audio_guid && x.media_guid === v.media_guid,
       ) || streams.audio_streams.find((x) => x.media_guid === v.media_guid);
-    if (isHdrVideo(v)) playbackRate = 1;
     state.play = {
       info,
       streams,

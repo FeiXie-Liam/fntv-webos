@@ -49,7 +49,7 @@ test('菜单聚焦当前选项，五秒关闭后返回开启按钮', async () =>
   }
 });
 
-test('隐藏控件时左右键调整播放进度，HDR 倍速选项禁用', () => {
+test('隐藏控件时左右键调整播放进度，HDR 倍速选项开放', () => {
   const h = ui();
   try {
     const video = h.w.document.querySelector('#video');
@@ -62,7 +62,7 @@ test('隐藏控件时左右键调整播放进度，HDR 倍速选项禁用', () =
     h.w.dispatchEvent(new h.w.KeyboardEvent('keyup', { keyCode: 39, bubbles: true }));
     assert.equal(video.currentTime, 115);
     h.evaluate(`state.play={v:{color_range_type:'HDR10'}};playbackRate=1;speedPanel()`);
-    assert.equal(h.w.document.querySelector('[data-speed="1.5"]').disabled, true);
+    assert.equal(h.w.document.querySelector('[data-speed="1.5"]').disabled, false);
     assert.equal(h.w.document.querySelector('[data-speed="1"]').disabled, false);
   } finally {
     h.close();

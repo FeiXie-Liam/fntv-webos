@@ -9,10 +9,17 @@ function useHardwareRate(p, rate = playbackRate) {
     p.decoder !== 'software' &&
     rate >= 0.5 &&
     rate <= 2 &&
-    !isHdrVideo(p.v) &&
-    (p.v.width > 1920 || p.v.height > 1080) &&
-    /^(h264|hevc|h265)$/i.test(p.v.codec_name || '')
+    /^(h264|hevc|h265|vp9|av1)$/i.test(p.v.codec_name || '')
   );
+}
+function nominalVideoDuration(v) {
+  if (!/mkv|matroska/i.test(v.wrapper || '')) return 0;
+  const match = String(v.r_frame_rate || v.avg_frame_rate || '').match(/([\d.]+)(?:\/(\d+))?/);
+  if (!match) return 0;
+  let fps = Number(match[1]) / (Number(match[2]) || 1);
+  for (const exact of [24000 / 1001, 30000 / 1001, 60000 / 1001, 120000 / 1001])
+    if (Math.abs(fps - exact) < 0.01) fps = exact;
+  return fps > 0 && fps <= 240 ? 1 / fps : 0;
 }
 class HardwareRatePlayback {
   constructor(p, position) {
@@ -28,7 +35,9 @@ class HardwareRatePlayback {
     this.timelineOffset = 0;
     this.generation = 1;
     this.packetCache = new Map();
+    this.packetNext = new Map();
     this.packetBytes = 0;
+    this.frameDuration = nominalVideoDuration(p.v);
   }
   get currentTime() {
     return !this.started
@@ -94,8 +103,9 @@ class HardwareRatePlayback {
       if (time >= ranges.start(i) && time + 0.08 <= ranges.end(i)) return true;
     return false;
   }
-  cachePacket(packet) {
+  cachePacket(packet, previous) {
     const id = packet.sequenceNumber ?? packet.timestamp;
+    if (previous) this.packetNext.set(previous.sequenceNumber ?? previous.timestamp, id);
     if (this.packetCache.has(id)) return;
     // 保留 Input 返回的包身份；Mediabunny 的 getNextPacket 不接受 clone 得到的包。
     const copy = packet;
@@ -113,6 +123,7 @@ class HardwareRatePlayback {
       keep = entries.findIndex(([, p], i) => i > 0 && p.type === 'key');
     for (let i = 0; i < keep; i++) {
       this.packetCache.delete(entries[i][0]);
+      this.packetNext.delete(entries[i][0]);
       this.packetBytes -= entries[i][1].data.byteLength;
     }
   }
@@ -133,7 +144,12 @@ class HardwareRatePlayback {
     );
     const index = ordered.indexOf(found);
     for (let i = index; i < ordered.length; i++) {
-      if (i > index && ordered[i].sequenceNumber !== ordered[i - 1].sequenceNumber + 1) return null;
+      if (
+        i > index &&
+        this.packetNext.get(ordered[i - 1].sequenceNumber ?? ordered[i - 1].timestamp) !==
+          (ordered[i].sequenceNumber ?? ordered[i].timestamp)
+      )
+        return null;
       if (ordered[i].timestamp + ordered[i].duration >= position) return found;
     }
     return null;
@@ -151,7 +167,12 @@ class HardwareRatePlayback {
     }
     const run = [];
     for (let i = index; i < cached.length; i++) {
-      if (run.length && cached[i].sequenceNumber !== run[run.length - 1].sequenceNumber + 1) break;
+      if (
+        run.length &&
+        this.packetNext.get(run[run.length - 1].sequenceNumber ?? run[run.length - 1].timestamp) !==
+          (cached[i].sequenceNumber ?? cached[i].timestamp)
+      )
+        break;
       run.push(cached[i]);
     }
     yield* run;
@@ -159,6 +180,8 @@ class HardwareRatePlayback {
     if (next) yield* sink.packets(next);
   }
   async warmPackets() {
+    // 高码率原片优先让音视频共用当前数据窗口，避免预读远处数据挤掉热缓存。
+    if (Number(this.p.v.bps) > 30000000) return;
     while (!this.disposed) {
       if (this.transition || !this.started) {
         await new Promise((r) => setTimeout(r, 100));
@@ -177,9 +200,11 @@ class HardwareRatePlayback {
       const epoch = this.warmEpoch;
       const first = this.cachedKey(position) || (await this.sink.getKeyPacket(position));
       if (!first) return;
+      let previous = null;
       for await (const packet of this.packetsFrom(this.sink, first)) {
         if (this.disposed || this.transition || epoch !== this.warmEpoch) break;
-        this.cachePacket(packet);
+        this.cachePacket(packet, previous);
+        previous = packet;
         this.warmUntil = packet.timestamp;
         if (packet.timestamp >= target) break;
       }
@@ -250,6 +275,8 @@ class HardwareRatePlayback {
       await this.output.cancel();
       if (this.disposed || this.transition !== control) return;
       const sb = this.sourceBuffer;
+      // 大原片分块提交时可能停在 mdat 中间；重置解析状态后才能切换时间戳偏移。
+      sb.abort();
       control.offset = sb.buffered.length
         ? sb.buffered.end(sb.buffered.length - 1) + 0.5
         : nativeVideo.currentTime + 0.5;
@@ -319,7 +346,7 @@ class HardwareRatePlayback {
     });
     control.resolve();
   }
-  async append(data) {
+  async append(data, generation = this.generation) {
     if (this.disposed) throw Error('播放已取消');
     const sb = this.sourceBuffer;
     const update = (operation) =>
@@ -347,21 +374,64 @@ class HardwareRatePlayback {
           reject(e);
         }
       });
-    if (
-      nativeVideo.currentTime > 20 &&
-      sb.buffered.length &&
-      sb.buffered.start(0) < nativeVideo.currentTime - 15
-    ) {
-      await update(() => sb.remove(0, nativeVideo.currentTime - 10));
+    const evict = async () => {
+      const behind = Number(this.p.v.bps) > 30000000 ? 2 : 10;
+      const key = this.cachedKey(this.currentTime - behind);
+      const cutoff = Math.max(
+        this.timelineOffset - 0.01,
+        key && key.timestamp >= this.origin
+          ? this.timelineOffset + (key.timestamp - this.origin) / this.rate
+          : 0,
+      );
+      if (cutoff > 0 && sb.buffered.length && sb.buffered.start(0) < cutoff - 0.1)
+        await update(() => sb.remove(0, cutoff));
+    };
+    for (let offset = 0; offset < data.byteLength; offset += 256 * 1024) {
+      if (this.disposed || generation !== this.generation) throw Error('分段已取消');
+      const budget =
+        nativeVideo.seeking || nativeVideo.readyState < 3
+          ? 3
+          : Math.max(
+              0.5,
+              Math.min(3, (8 * 1024 * 1024 * 8) / ((Number(this.p.v.bps) || 14000000) * this.rate)),
+            );
+      while (
+        !this.transition &&
+        this.started &&
+        sb.buffered.length &&
+        sb.buffered.end(sb.buffered.length - 1) - nativeVideo.currentTime > budget
+      ) {
+        if (this.disposed || generation !== this.generation) throw Error('分段已取消');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      await evict();
+      const part = data.subarray(offset, Math.min(data.byteLength, offset + 256 * 1024));
+      this.lastAppendBytes = part.byteLength;
+      for (let retry = 0; ; retry++) {
+        try {
+          await update(() => sb.appendBuffer(part));
+          break;
+        } catch (error) {
+          if (
+            error.name !== 'QuotaExceededError' ||
+            retry >= 20 ||
+            this.disposed ||
+            generation !== this.generation
+          )
+            throw error;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          await evict();
+        }
+      }
+      this.tryCommit();
     }
-    await update(() => sb.appendBuffer(data));
-    this.tryCommit();
   }
   async open() {
     const B = Mediabunny;
+    this.sourceCacheBytes = Number(this.p.v.bps) > 30000000 ? 32 * 1024 * 1024 : 8 * 1024 * 1024;
     this.input = new B.Input({
       source: new B.UrlSource(mediaUrl('/v/api/v1/media/range/' + this.p.v.media_guid), {
-        maxCacheSize: 8 * 1024 * 1024,
+        maxCacheSize: this.sourceCacheBytes,
         parallelism: 2,
       }),
       formats: B.ALL_FORMATS,
@@ -382,6 +452,8 @@ class HardwareRatePlayback {
     if (!this.duration) this.duration = await track.computeDuration();
     if (this.disposed) throw Error('播放已取消');
     // 音频在视频分段准备期间并行解码；音频时钟使用原始媒体时间。
+    if (Number(this.p.v.bps) > 30000000)
+      this.p.sharedDemux = { input: this.input, cacheBytes: this.sourceCacheBytes, owner: this };
     this.bridge = new NativeAudioBridge(this.p, this.position, this);
     nativeAudioBridge = this.bridge;
     nativeVideo.muted = true;
@@ -447,9 +519,14 @@ class HardwareRatePlayback {
     },
   ) {
     this.iterator = this.packetsFrom(sink, first);
+    let previous = null;
     for await (const packet of this.iterator) {
       if (this.disposed || remux.generation !== this.generation) return;
-      this.cachePacket(packet);
+      this.cachePacket(packet, previous);
+      previous = packet;
+      // HEVC CRA 后可能带有时间早于 CRA 的 RASL 帧。不能把负时间戳交给 MSE，
+      // 否则它会重新要求随机访问帧，并丢弃直到下一个关键帧的整个片段。
+      if (packet.timestamp < remux.origin - 0.000001) continue;
       while (
         !this.disposed &&
         remux.generation === this.generation &&
@@ -465,7 +542,7 @@ class HardwareRatePlayback {
         await source.add(
           packet.clone({
             timestamp: (packet.timestamp - remux.origin) / remux.rate,
-            duration: packet.duration / remux.rate,
+            duration: (this.frameDuration || packet.duration) / remux.rate,
           }),
           { decoderConfig: config },
         );
@@ -483,6 +560,18 @@ class HardwareRatePlayback {
     if (this.disposed || state.play !== this.p) return;
     const position = this.currentTime;
     log('hardwareRateError', error.message);
+    log('hardwareRateBuffer', {
+      origin: this.origin,
+      position: this.currentTime,
+      nativeTime: nativeVideo.currentTime,
+      lastAppendBytes: this.lastAppendBytes,
+      buffered: this.sourceBuffer
+        ? Array.from({ length: this.sourceBuffer.buffered.length }, (_, i) => [
+            this.sourceBuffer.buffered.start(i),
+            this.sourceBuffer.buffered.end(i),
+          ])
+        : [],
+    });
     this.p.disableHardwareRate = true;
     playbackRate = 1;
     localStorage.setItem('fntv.speed', '1');
@@ -511,7 +600,9 @@ class HardwareRatePlayback {
     this.bridge?.dispose();
     if (nativeAudioBridge === this.bridge) nativeAudioBridge = null;
     this.input?.dispose();
+    if (this.p.sharedDemux?.owner === this) this.p.sharedDemux = null;
     this.packetCache.clear();
+    this.packetNext.clear();
     this.packetBytes = 0;
     this.iterator?.return().catch(() => {});
     if (typeof this.output?.cancel === 'function') this.output.cancel().catch(() => {});

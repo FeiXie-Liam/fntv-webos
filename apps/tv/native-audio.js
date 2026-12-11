@@ -19,8 +19,9 @@ cleanupVideo = function () {
   nativeVideo.muted = false;
   cleanupBeforeNativeAudio();
 };
-for (const name of ['pause', 'waiting', 'ended'])
+for (const name of ['pause', 'ended'])
   nativeVideo.addEventListener(name, () => nativeAudioBridge?.suspend());
+nativeVideo.addEventListener('waiting', () => nativeAudioBridge?.noteWaiting());
 nativeVideo.addEventListener('seeking', () => nativeAudioBridge?.seek(video.currentTime));
 for (const name of ['playing', 'seeked'])
   nativeVideo.addEventListener(name, () => nativeAudioBridge?.resume());

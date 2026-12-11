@@ -136,6 +136,27 @@ class IndexedAudioSource {
   }
 }
 async function openLocalAudioSamples(p, start, register) {
+  const shared = p.sharedDemux;
+  if (shared) {
+    let iterator = null;
+    const source = {
+      closed: false,
+      dispose() {
+        this.closed = true;
+        iterator?.return().catch(() => {});
+      },
+    };
+    register?.(source);
+    shared.audioTracks ||= shared.input.getAudioTracks();
+    const tracks = await shared.audioTracks;
+    if (source.closed) throw Error('音频读取已取消');
+    const list = p.streams.audio_streams.filter((a) => a.media_guid === p.v.media_guid),
+      index = list.findIndex((a) => a.guid === p.audioGuid),
+      track = tracks[Math.max(0, index)];
+    if (!track) throw Error('未找到所选音轨');
+    iterator = new Mediabunny.AudioSampleSink(track).samples(Math.max(0, start - 0.15));
+    return { input: source, iterator, reader: 'shared-container' };
+  }
   const indexed =
     relayConfig?.features?.indexedAudio &&
     (/mkv|matroska/i.test(p.v.wrapper || '') || /\.mkv$/i.test(p.file?.file_name || ''));

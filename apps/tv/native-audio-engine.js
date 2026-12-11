@@ -12,6 +12,7 @@ class NativeAudioBridge {
     this.outputEpoch = 0;
     this.audioCursor = -Infinity;
     this.clockReady = false;
+    this.waitingHint = null;
     this.running = false;
     this.disposed = false;
     this.anchor = null;
@@ -62,6 +63,7 @@ class NativeAudioBridge {
     this.running = false;
     this.anchor = null;
     this.clockReady = false;
+    this.waitingHint = null;
     this.stopOutput();
   }
   resume() {
@@ -77,6 +79,10 @@ class NativeAudioBridge {
       this.ctx.resume().catch((e) => this.onError(e, this.generation));
     }
     this.drain();
+  }
+  noteWaiting() {
+    // webOS 在追加/移除 MSE 数据时也可能发 waiting；以媒体时钟确认实际停滞后再停音。
+    this.waitingHint = { time: this.video.currentTime, at: performance.now() };
   }
   cancelRead() {
     this.input?.dispose();
@@ -288,7 +294,9 @@ class NativeAudioBridge {
           // 预解码常用 ±15 秒跳转范围，暂停时同样以媒体时间限制内存和网络读取。
           while (
             this.alive(generation) &&
-            timestamp + duration > (this.running ? this.video.currentTime : this.position) + 20
+            timestamp + duration >
+              (this.running ? this.video.currentTime : this.position) +
+                (this.p.sharedDemux ? 2 : 20)
           ) {
             await new Promise((resolve) => setTimeout(resolve, 20));
           }
@@ -300,12 +308,29 @@ class NativeAudioBridge {
   }
   tick() {
     if (!this.alive()) return;
+    if (!this.running) {
+      if (
+        !this.video.paused &&
+        !this.video.seeking &&
+        this.video.readyState >= 3 &&
+        this.video.currentTime > this.position + 0.005
+      )
+        this.resume();
+      return;
+    }
     if (this.running) {
       if (this.video.paused || this.video.seeking) {
         this.suspend();
         return;
       }
       const time = this.video.currentTime;
+      if (this.waitingHint) {
+        if (time > this.waitingHint.time + 0.005) this.waitingHint = null;
+        else if (performance.now() - this.waitingHint.at > 300 && this.video.readyState < 3) {
+          this.suspend();
+          return;
+        }
+      }
       if (!this.clockReady) {
         if (time <= this.clockProbe + 0.005) return;
         this.clockReady = true;

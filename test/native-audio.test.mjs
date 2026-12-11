@@ -9,6 +9,7 @@ function harness({ delayed = false, sampleRate = 48000 } = {}) {
   const inputs = [],
     pending = [];
   let opens = 0;
+  let wallTime = 0;
   const p = {},
     nativeVideo = { currentTime: 100, paused: true, seeking: false, readyState: 0, muted: true };
   class Context {
@@ -34,7 +35,7 @@ function harness({ delayed = false, sampleRate = 48000 } = {}) {
   }
   const context = createContext({
     AudioContext: Context,
-    performance,
+    performance: { now: () => wallTime },
     setInterval,
     clearInterval,
     setTimeout,
@@ -83,6 +84,9 @@ function harness({ delayed = false, sampleRate = 48000 } = {}) {
     nativeVideo,
     inputs,
     pending,
+    advanceWall(ms) {
+      wallTime += ms;
+    },
     get opens() {
       return opens;
     },
@@ -191,6 +195,41 @@ test('44.1 kHz 音轨保持真实采样率，由 Web Audio 重采样，避免音
       assert.equal(source.buffer.sampleRate, 44100);
       assert.ok(Math.abs(source.buffer.duration - 0.2) < 1e-6);
     }
+  } finally {
+    h.bridge.dispose();
+  }
+});
+
+test('数据追加的 waiting 提示不打断仍在前进的媒体时钟，实际停顿后可自动恢复声音', async () => {
+  const h = harness();
+  try {
+    await nextTurn();
+    Object.assign(h.nativeVideo, { paused: false, readyState: 4 });
+    h.bridge.resume();
+    h.nativeVideo.currentTime += 0.01;
+    h.bridge.tick();
+    const epoch = h.bridge.outputEpoch;
+    h.bridge.noteWaiting();
+    h.nativeVideo.currentTime += 0.05;
+    h.bridge.ctx.currentTime += 0.05;
+    h.bridge.tick();
+    assert.equal(h.bridge.running, true);
+    assert.equal(h.bridge.outputEpoch, epoch);
+    assert.ok(h.bridge.sources.size > 0);
+    h.nativeVideo.readyState = 2;
+    h.bridge.noteWaiting();
+    h.advanceWall(350);
+    h.bridge.tick();
+    assert.equal(h.bridge.running, false);
+    assert.equal(h.bridge.sources.size, 0);
+    h.nativeVideo.readyState = 4;
+    h.nativeVideo.currentTime += 0.05;
+    h.bridge.tick();
+    h.nativeVideo.currentTime += 0.01;
+    h.bridge.tick();
+    assert.equal(h.bridge.running, true);
+    assert.ok(h.bridge.sources.size > 0);
+    assert.equal(h.opens, 1);
   } finally {
     h.bridge.dispose();
   }

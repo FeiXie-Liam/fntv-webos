@@ -18,10 +18,6 @@ let requestNativeRate = applyPlaybackRate;
 applyPlaybackRate = async function (rate) {
   const p = state.play;
   if (!p) return;
-  if (isHdrVideo(p.v) && rate !== 1) {
-    notify('HDR 视频暂以 1× 播放，以保证流畅度');
-    return;
-  }
   const request = ++speedRequest;
   clearTimeout(speedCheckTimer);
   await requestNativeRate(rate);
@@ -81,25 +77,23 @@ applyPlaybackRate = async function (rate) {
   speedCheckTimer = setTimeout(sample, 500);
 };
 speedPanel = function () {
-  const hdr = isHdrVideo(state.play?.v);
   panel(
     '播放速度',
-    (hdr ? '<p class="help">HDR 视频暂以 1× 播放</p>' : '') +
-      [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
-        .map(
-          (s) =>
-            '<button class="choice" data-speed="' +
-            s +
-            '" role="radio" aria-checked="' +
-            (playbackRate === s) +
-            '" ' +
-            (hdr && s !== 1 ? 'disabled' : '') +
-            '>' +
-            (playbackRate === s ? '✓ ' : '') +
-            s +
-            '×</button>',
-        )
-        .join(''),
+    [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
+      .map(
+        (s) =>
+          '<button class="choice" data-speed="' +
+          s +
+          '" role="radio" aria-checked="' +
+          (playbackRate === s) +
+          '" ' +
+          '' +
+          '>' +
+          (playbackRate === s ? '✓ ' : '') +
+          s +
+          '×</button>',
+      )
+      .join(''),
   );
   dialog.querySelectorAll('[data-speed]').forEach(
     (b) =>
