@@ -1,6 +1,6 @@
 {
   "id": "org.fntv.webos",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "vendor": "FNTV webOS Community",
   "type": "web",
   "main": "index.html",

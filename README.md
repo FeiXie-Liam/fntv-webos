@@ -161,7 +161,7 @@ flowchart LR
 
 ### 第二步：下载并安装 `.ipk`
 
-1. 前往本项目的 [GitHub Releases](https://github.com/FeiXie-Liam/fntv-webos/releases) 页面，下载最新版本的 `.ipk` 安装包（例如 `org.fntv.webos_0.7.0_all.ipk`）。
+1. 前往本项目的 [GitHub Releases](https://github.com/FeiXie-Liam/fntv-webos/releases) 页面，下载最新版本的 `.ipk` 安装包（例如 `org.fntv.webos_0.7.1_all.ipk`）。
    - 可选：同时下载同页附带的 `SHA256SUMS` 核对文件完整性。
 2. 在 **webOS Dev Manager** 中选择已连接的电视，点击安装并选中下载好的 `.ipk` 文件（已有旧版本时可直接覆盖安装升级）。
 
@@ -180,7 +180,7 @@ flowchart LR
 
 ```sh
 ares-setup-device
-ares-install -d <设备名> org.fntv.webos_0.7.0_all.ipk
+ares-install -d <设备名> org.fntv.webos_0.7.1_all.ipk
 ares-launch -d <设备名> org.fntv.webos
 ```
 
