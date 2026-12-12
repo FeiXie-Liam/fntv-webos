@@ -57,11 +57,13 @@ function createEpisodeNavigator(host, options) {
         (b) => b.dataset.episodeGuid === guid,
       ) || host.querySelector('[data-episode-guid]');
     if (target) {
-      target.focus();
+      if (typeof focusNoScroll === 'function') focusNoScroll(target);
+      else target.focus();
       if (host.closest?.('#main') && typeof scrollFocusIntoView === 'function')
         scrollFocusIntoView(target);
+      else if (typeof scrollPanelTarget === 'function') scrollPanelTarget(target);
       else target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      hydrateImages();
+      hydrateImages(host);
     }
   }
   function episodeCardHtml(ep) {
@@ -106,7 +108,7 @@ function createEpisodeNavigator(host, options) {
       '" ' +
       (isCurrent ? 'aria-current="true"' : '') +
       '><div class="episodeThumb">' +
-      image(ep.poster || ep.still_path || ep.posters) +
+      image(ep.poster || ep.still_path || ep.posters, 320) +
       '</div>' +
       badgeHtml +
       '<div class="episodeOverlay"><b class="episodeTitle">' +
@@ -118,8 +120,32 @@ function createEpisodeNavigator(host, options) {
       '</div></button>'
     );
   }
+  let renderedSeasonKey = '';
+  function updateGroupList(focus = false) {
+    if (!valid()) return;
+    const episodesEl = host.querySelector('.episodes');
+    if (!episodesEl) return;
+    const visible = episodes.slice(group * size, (group + 1) * size);
+    episodesEl.innerHTML = visible.map(episodeCardHtml).join('');
+    host.querySelectorAll('[data-group]').forEach((b) => {
+      const active = Number(b.dataset.group) === group;
+      b.classList.toggle('selected', active);
+      b.setAttribute('aria-pressed', String(active));
+    });
+    if (typeof requestAnimationFrame === 'function')
+      requestAnimationFrame(() => valid() && hydrateImages(host));
+    else setTimeout(() => valid() && hydrateImages(host), 0);
+    if (focus) focusEpisode(selected);
+    options.afterRender?.();
+  }
   function render(focus = false) {
     if (!valid()) return;
+    const seasonKey = seasonGuid + '|' + episodes.length + '|' + selected;
+    if (renderedSeasonKey === seasonKey && host.querySelector('.episodes')) {
+      updateGroupList(focus);
+      return;
+    }
+    renderedSeasonKey = seasonKey;
     const groups = Math.ceil(episodes.length / size),
       visible = episodes.slice(group * size, (group + 1) * size);
     host.innerHTML =
@@ -171,17 +197,18 @@ function createEpisodeNavigator(host, options) {
       (b) =>
         (b.onclick = () => {
           group = Number(b.dataset.group);
-          render();
-          host.querySelector('[data-group="' + group + '"]').focus();
+          updateGroupList();
+          const btn = host.querySelector('[data-group="' + group + '"]');
+          if (typeof focusNoScroll === 'function') focusNoScroll(btn);
+          else btn?.focus();
         }),
     );
-    host.querySelectorAll('[data-episode-guid]').forEach(
-      (b) =>
-        (b.onclick = () => {
-          const ep = episodes.find((x) => x.guid === b.dataset.episodeGuid);
-          options.onPlay(ep);
-        }),
-    );
+    host.querySelector('.episodes').onclick = (e) => {
+      const btn = e.target.closest?.('[data-episode-guid]');
+      if (!btn) return;
+      const ep = episodes.find((x) => x.guid === btn.dataset.episodeGuid);
+      if (ep) options.onPlay(ep);
+    };
     host.querySelector('[data-locate]').disabled = !selected;
     host.querySelector('[data-locate]').onclick = async () => {
       if (options.seasonGuid !== seasonGuid) await load(options.seasonGuid, false);
@@ -205,7 +232,7 @@ function createEpisodeNavigator(host, options) {
       render();
       focusEpisode(episodes[i].guid);
     };
-    hydrateImages();
+    hydrateImages(host);
     if (focus) focusEpisode(selected);
     options.afterRender?.();
   }
@@ -216,7 +243,11 @@ function createEpisodeNavigator(host, options) {
       render();
       return;
     }
-    host.innerHTML = '<p class="empty">正在加载剧集…</p>';
+    const cached = episodeCache.get(guid);
+    if (!cached || Date.now() - cached.at >= 30000) {
+      renderedSeasonKey = '';
+      host.innerHTML = '<p class="empty">正在加载剧集…</p>';
+    }
     const list = await seasonEpisodes(guid);
     if (request !== generation || !valid()) return;
     episodes = list;

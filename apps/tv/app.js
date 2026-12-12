@@ -202,7 +202,7 @@ async function oldHydrateImages() {
 function image(path, width) {
   if (!path) return '▶';
   return (
-    '<img data-img="' +
+    '<img decoding="async" data-img="' +
     esc(path) +
     '"' +
     (width ? ' data-img-width="' + esc(width) + '"' : '') +
@@ -637,11 +637,6 @@ let video = $('#video');
     }
   }),
 );
-video.addEventListener('timeupdate', () => {
-  const time = state.seekPreview?.target ?? video.currentTime;
-  $('#time').textContent = clock(time) + ' / ' + clock(video.duration);
-  $('#progress').style.width = (video.duration ? (time / video.duration) * 100 : 0) + '%';
-});
 setInterval(() => {
   if (state.play && !video.paused) saveProgress();
 }, 30000);
@@ -667,10 +662,19 @@ $('#tracks').onclick = () => {
   for (let i = 0; i < a.length; i++) a[i].enabled = i === next;
   notify('音轨 ' + (next + 1) + ' / ' + a.length + ' ' + (a[next].language || ''));
 };
-let lastNavAt = 0;
-function scrollFocusIntoView(el, preRect, rapid = false) {
-  let behavior = rapid ? 'auto' : 'smooth',
-    er = preRect || el.getBoundingClientRect(),
+let lastNavAt = 0,
+  rapidNavTimer = null;
+function markRapidNav(rapid) {
+  if (!rapid) return;
+  document.body?.classList.add('isRapidNav');
+  clearTimeout(rapidNavTimer);
+  rapidNavTimer = setTimeout(() => {
+    document.body?.classList.remove('isRapidNav');
+    if (typeof flushPendingThumbnails === 'function') flushPendingThumbnails();
+  }, 180);
+}
+function scrollFocusIntoView(el, preRect) {
+  let er = preRect || el.getBoundingClientRect(),
     scrolled = false;
   let shelf = el.closest?.('.shelfRow');
   if (shelf) {
@@ -682,9 +686,10 @@ function scrollFocusIntoView(el, preRect, rapid = false) {
           0,
           shelf.scrollLeft + (er.left - sr.left) - (sr.width - er.width) / 2,
         );
-        if (Math.abs(targetLeft - shelf.scrollLeft) > 1) scrolled = true;
-        if (typeof shelf.scrollTo === 'function') shelf.scrollTo({ left: targetLeft, behavior });
-        else shelf.scrollLeft = targetLeft;
+        if (Math.abs(targetLeft - shelf.scrollLeft) > 1) {
+          scrolled = true;
+          shelf.scrollLeft = targetLeft;
+        }
       }
     }
   }
@@ -700,9 +705,10 @@ function scrollFocusIntoView(el, preRect, rapid = false) {
         nextTop = main.scrollTop + (er.bottom - (mr.bottom - bottomMargin));
       if (nextTop !== null) {
         nextTop = Math.max(0, nextTop);
-        if (Math.abs(nextTop - main.scrollTop) > 1) scrolled = true;
-        if (typeof main.scrollTo === 'function') main.scrollTo({ top: nextTop, behavior });
-        else main.scrollTop = nextTop;
+        if (Math.abs(nextTop - main.scrollTop) > 1) {
+          scrolled = true;
+          main.scrollTop = nextTop;
+        }
       }
     }
     return scrolled;
@@ -710,37 +716,89 @@ function scrollFocusIntoView(el, preRect, rapid = false) {
   el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   return scrolled;
 }
-function spatialNavigate(root, active, k, rapid = false) {
-  let focusables = [
-    ...root.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled)'),
-  ].filter((el) => {
-    let r = el.getBoundingClientRect();
-    return el.offsetWidth > 0 || r.width > 0;
-  });
-  if (!focusables.length) return;
-  let rect = active?.getBoundingClientRect?.();
-  if (!active || !root.contains(active) || (!active.offsetWidth && !rect?.width)) {
-    let fallback =
-      $('#main button:not(:disabled),#main input:not(:disabled),#main select:not(:disabled)') ||
-      focusables[0];
-    focusNoScroll(fallback);
-    scrollFocusIntoView(fallback, null, rapid);
-    return;
+function nextSiblingFocusable(el, dir) {
+  let cur = dir > 0 ? el.nextElementSibling : el.previousElementSibling;
+  while (cur) {
+    if (
+      (cur.tagName === 'BUTTON' || cur.tagName === 'INPUT' || cur.tagName === 'SELECT') &&
+      !cur.disabled
+    ) {
+      return cur;
+    }
+    cur = dir > 0 ? cur.nextElementSibling : cur.previousElementSibling;
   }
-  let horizontal = k === 37 || k === 39,
-    activeShelf = horizontal ? active.closest?.('.shelfRow') : null,
-    activeNav = horizontal ? active.closest?.('#nav, header') : null,
-    cx = rect.x + rect.width / 2,
+  return null;
+}
+function gridColumns(grid) {
+  if (!grid) return 0;
+  let count = grid.children.length;
+  if (count < 2) return count;
+  if (grid._cachedCols && grid._cachedCount === count) return grid._cachedCols;
+  let cols = 0;
+  if (typeof getComputedStyle === 'function') {
+    let tpl = getComputedStyle(grid).gridTemplateColumns || '';
+    let tracks = tpl
+      .trim()
+      .split(/\s+/)
+      .filter((t) => /^\d+(\.\d+)?px$/.test(t));
+    if (tracks.length >= 2) cols = tracks.length;
+  }
+  if (!cols) {
+    let r0 = grid.children[0].getBoundingClientRect(),
+      cy0 = (r0.top + r0.bottom) / 2,
+      tol = Math.max(24, (r0.height || 0) * 0.45);
+    cols = 1;
+    while (cols < count) {
+      let ri = grid.children[cols].getBoundingClientRect(),
+        cyi = (ri.top + ri.bottom) / 2;
+      if (Math.abs(cyi - cy0) >= tol) break;
+      cols++;
+    }
+  }
+  grid._cachedCols = cols;
+  grid._cachedCount = count;
+  return cols;
+}
+function gridFastTarget(grid, active, k) {
+  let children = grid.children,
+    idx = Array.prototype.indexOf.call(children, active);
+  if (idx < 0) return null;
+  if (k === 37 || k === 39) {
+    let nextIdx = idx + (k === 39 ? 1 : -1);
+    if (nextIdx < 0 || nextIdx >= children.length) return null;
+    let cols = gridColumns(grid);
+    if (cols > 1 && Math.floor(nextIdx / cols) !== Math.floor(idx / cols)) return null;
+    let cand = children[nextIdx];
+    return cand && !cand.disabled ? cand : null;
+  }
+  let cols = gridColumns(grid);
+  if (cols <= 0) return null;
+  let targetIdx = idx + (k === 40 ? cols : -cols);
+  if (targetIdx < 0) return null;
+  if (targetIdx >= children.length) {
+    if (k === 40 && Math.floor(idx / cols) < Math.floor((children.length - 1) / cols)) {
+      let last = children[children.length - 1];
+      return last && !last.disabled ? last : null;
+    }
+    return null;
+  }
+  let cand = children[targetIdx];
+  return cand && !cand.disabled ? cand : null;
+}
+function findBestSpatialCandidate(candidates, active, rect, k, horizontal, activeShelf, activeNav) {
+  let cx = rect.x + rect.width / 2,
     cy = rect.y + rect.height / 2,
     best = null,
     bestRect = null,
     bestScore = Infinity;
-  for (let el of focusables) {
+  for (let i = 0; i < candidates.length; i++) {
+    let el = candidates[i];
     if (el === active) continue;
     if (activeShelf && el.closest?.('.shelfRow') !== activeShelf) continue;
     if (activeNav && !el.closest?.('#nav, header')) continue;
-    let r = el.getBoundingClientRect(),
-      rcx = r.x + r.width / 2,
+    let r = el.getBoundingClientRect();
+    if (r.width <= 0 && el.offsetWidth <= 0) continue;
+    let rcx = r.x + r.width / 2,
       rcy = r.y + r.height / 2,
       dx = rcx - cx,
       dy = rcy - cy;
@@ -790,11 +848,93 @@ function spatialNavigate(root, active, k, rapid = false) {
       bestRect = r;
     }
   }
-  if (best) {
-    focusNoScroll(best);
-    if (scrollFocusIntoView(best, bestRect, rapid)) {
+  return best ? { best, bestRect } : null;
+}
+function spatialNavigate(root, active, k, rapid = false) {
+  markRapidNav(rapid);
+  let horizontal = k === 37 || k === 39;
+  if (active && root.contains(active)) {
+    if (horizontal) {
+      let row = active.closest?.('.shelfRow, #nav, .episodeGroups');
+      if (row && active.parentElement === row) {
+        let next = nextSiblingFocusable(active, k === 39 ? 1 : -1);
+        if (next) {
+          focusNoScroll(next);
+          if (scrollFocusIntoView(next, null, rapid)) {
+            clearTimeout(state.navImageTimer);
+            state.navImageTimer = setTimeout(hydrateImages, 200);
+          }
+        }
+        return;
+      }
+    }
+    let grid = active.parentElement;
+    if (grid && (grid.classList.contains('grid') || grid.classList.contains('episodes'))) {
+      let target = gridFastTarget(grid, active, k);
+      if (target) {
+        focusNoScroll(target);
+        if (scrollFocusIntoView(target, null, rapid)) {
+          clearTimeout(state.navImageTimer);
+          state.navImageTimer = setTimeout(hydrateImages, 200);
+        }
+        return;
+      }
+    }
+  }
+  let selector = 'button:not(:disabled),input:not(:disabled),select:not(:disabled)';
+  let candidates = root.querySelectorAll(selector);
+  if (!candidates.length) return;
+  let rect = active?.getBoundingClientRect?.();
+  if (!active || !root.contains(active) || (!active.offsetWidth && !rect?.width)) {
+    let fallback =
+      $('#main button:not(:disabled),#main input:not(:disabled),#main select:not(:disabled)') ||
+      candidates[0];
+    focusNoScroll(fallback);
+    scrollFocusIntoView(fallback, null, rapid);
+    return;
+  }
+  let activeShelf = horizontal ? active.closest?.('.shelfRow') : null,
+    activeNav = horizontal ? active.closest?.('#nav, header') : null,
+    main = $('#main'),
+    found;
+  // 在 #main 内导航时优先留在 #main 内容区：下/左/右绝不误跳固定顶栏，向上仅在已达顶部无更上元素时才切到顶栏。
+  if (main && main.contains(active)) {
+    found = findBestSpatialCandidate(
+      main.querySelectorAll(selector),
+      active,
+      rect,
+      k,
+      horizontal,
+      activeShelf,
+      activeNav,
+    );
+    if (!found && k === 38) {
+      found = findBestSpatialCandidate(
+        candidates,
+        active,
+        rect,
+        k,
+        horizontal,
+        activeShelf,
+        activeNav,
+      );
+    }
+  } else {
+    found = findBestSpatialCandidate(
+      candidates,
+      active,
+      rect,
+      k,
+      horizontal,
+      activeShelf,
+      activeNav,
+    );
+  }
+  if (found) {
+    focusNoScroll(found.best);
+    if (scrollFocusIntoView(found.best, found.bestRect, rapid)) {
       clearTimeout(state.navImageTimer);
-      state.navImageTimer = setTimeout(hydrateImages, 260);
+      state.navImageTimer = setTimeout(hydrateImages, 200);
     }
   }
 }
@@ -830,7 +970,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (![37, 38, 39, 40].includes(k)) return;
   let active = document.activeElement;
-  if (active?.tagName === 'SELECT' || (active?.tagName === 'INPUT' && [37, 39].includes(k))) return;
+  if (active?.tagName === 'INPUT' && [37, 39].includes(k)) return;
   e.preventDefault();
   let now = performance.now(),
     rapid = e.repeat || now - lastNavAt < 220;

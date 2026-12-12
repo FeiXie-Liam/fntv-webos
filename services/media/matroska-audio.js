@@ -147,7 +147,7 @@ class MatroskaAudioReader {
   async chunk(trackIndex, time, seconds, cursor, cancelled) {
     const meta = await this.metadata.init(),
       track = meta.tracks[trackIndex];
-    if (!track || track.type !== 2 || !/^A_(DTS(?:\/.*)?|TRUEHD)$/.test(track.codec))
+    if (!track || track.type !== 2 || !/^A_(DTS(?:\/.*)?|TRUEHD|AC3|EAC3)$/.test(track.codec))
       throw Error('Unsupported indexed audio codec');
     if (track.compression !== null && track.compression !== 3)
       throw Error('Unsupported audio compression');

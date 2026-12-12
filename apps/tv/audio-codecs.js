@@ -44,7 +44,7 @@ class LocalAudioDecoderClient {
 }
 class BundledAudioDecoder extends Mediabunny.CustomAudioDecoder {
   static supports(codec) {
-    return codec === 'dts' || codec === 'truehd';
+    return /^(dts|truehd|mlp|ac3|ac-3|eac3|ec-3)$/i.test(codec || '');
   }
   async init() {
     this.closed = false;

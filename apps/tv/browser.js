@@ -114,6 +114,7 @@ function setBackdropImage(path, mode = 'home') {
   if (!img) {
     img = document.createElement('img');
     img.className = 'backdropImg';
+    img.decoding = 'async';
     img.alt = '';
     bd.appendChild(img);
   }
@@ -766,11 +767,34 @@ const backdropCache = new Map();
 const pendingTargets = new Map();
 const inFlightImages = new Map();
 let thumbnailQueue = [],
-  thumbnailActive = 0;
+  thumbnailActive = 0,
+  pendingReveals = [],
+  revealRaf = 0;
+function isNavigatingNow() {
+  return typeof lastNavAt === 'number' && lastNavAt > 0 && performance.now() - lastNavAt < 180;
+}
+function flushPendingThumbnails() {
+  if (pendingReveals.length && !revealRaf) {
+    const run = () => {
+      revealRaf = 0;
+      if (isNavigatingNow()) return;
+      const batch = pendingReveals;
+      pendingReveals = [];
+      for (let i = 0; i < batch.length; i++) {
+        const [el, url] = batch[i];
+        commitThumbnail(el, url);
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') revealRaf = requestAnimationFrame(run);
+    else run();
+  }
+  if (!isNavigatingNow()) pumpThumbnails();
+}
 function imageUrlFor(path, width) {
   return state.base + '/v/api/v1/sys/img' + path + '?w=' + encodeURIComponent(width);
 }
 function resetPendingImages() {
+  pendingReveals = [];
   for (const job of thumbnailQueue) {
     const targets = pendingTargets.get(job.url);
     if (targets) targets.forEach((el) => delete el.dataset.loading);
@@ -783,7 +807,7 @@ function resetPendingImages() {
     inFlightImages.delete(url);
   }
 }
-function useThumbnail(el, url) {
+function commitThumbnail(el, url) {
   if (!el.isConnected) {
     delete el.dataset.loading;
     return;
@@ -798,12 +822,31 @@ function useThumbnail(el, url) {
         .finally(reveal);
     else reveal();
   };
+  el.decoding = 'async';
   el.src = url;
   if (el.complete && el.naturalWidth > 0) reveal();
   delete el.dataset.loading;
 }
+function useThumbnail(el, url) {
+  if (!el.isConnected) {
+    delete el.dataset.loading;
+    return;
+  }
+  if (isNavigatingNow()) {
+    pendingReveals.push([el, url]);
+    clearTimeout(state.navImageTimer);
+    state.navImageTimer = setTimeout(flushPendingThumbnails, 190);
+    return;
+  }
+  commitThumbnail(el, url);
+}
 function pumpThumbnails() {
-  while (thumbnailActive < 3 && thumbnailQueue.length) {
+  if (isNavigatingNow()) {
+    clearTimeout(state.navImageTimer);
+    state.navImageTimer = setTimeout(flushPendingThumbnails, 190);
+    return;
+  }
+  while (thumbnailActive < 2 && thumbnailQueue.length) {
     const job = thumbnailQueue.shift();
     const targets = pendingTargets.get(job.url);
     pendingTargets.delete(job.url);
@@ -825,7 +868,7 @@ function pumpThumbnails() {
         if (!b.type.startsWith('image/')) return;
         let u = URL.createObjectURL(b);
         const cache = job.isLarge ? backdropCache : thumbnailCache;
-        const limit = job.isLarge ? 12 : 64;
+        const limit = job.isLarge ? 16 : 120;
         cache.set(job.url, u);
         while (cache.size > limit) {
           let oldest = cache.keys().next().value;
@@ -845,8 +888,15 @@ function pumpThumbnails() {
       });
   }
 }
-hydrateImages = function () {
-  document.querySelectorAll('[data-img]').forEach((el) => {
+hydrateImages = function (scopeRoot) {
+  if (!scopeRoot && isNavigatingNow()) {
+    clearTimeout(state.navImageTimer);
+    state.navImageTimer = setTimeout(() => hydrateImages(), 190);
+    return;
+  }
+  const dialogEl = $('#playerDialog');
+  const root = scopeRoot || (dialogEl && !dialogEl.hidden ? dialogEl : document);
+  root.querySelectorAll('[data-img]').forEach((el) => {
     if (el.dataset.loaded || el.dataset.loading) return;
     let r = el.getBoundingClientRect();
     let inShelf = !!el.closest?.('.shelfRow');

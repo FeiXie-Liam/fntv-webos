@@ -68,8 +68,15 @@ async function handle(data) {
         'number',
         'number',
       ]);
+      const codecMap = {
+        dts: 'dca',
+        'ac-3': 'ac3',
+        'ec-3': 'eac3',
+        'e-ac-3': 'eac3',
+      };
+      const ffmpegCodec = codecMap[String(data.codec || '').toLowerCase()] || data.codec;
       decoder = open(
-        data.codec === 'dts' ? 'dca' : data.codec,
+        ffmpegCodec,
         data.config.sampleRate,
         data.config.numberOfChannels,
         pointer,

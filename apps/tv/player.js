@@ -75,36 +75,67 @@ let seekTimer = null,
   panelTimer = null,
   panelOpener = null,
   playerNavigator = null;
+let lastClockText = '';
 function updatePlayerClock() {
   const el = $('#playerClock');
   if (!el) return;
-  const now = new Date();
-  el.textContent =
-    String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+  const now = new Date(),
+    t = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+  if (t !== lastClockText || el.textContent !== t) {
+    lastClockText = t;
+    el.textContent = t;
+  }
 }
-function renderPlayerTime(current, duration) {
+let timeNodes = null,
+  lastTimeKey = '',
+  lastProgressPct = -1,
+  seekNodes = null;
+function ensureTimeNodes(timeEl) {
+  if (timeNodes && timeNodes.root === timeEl && timeNodes.played.isConnected) return timeNodes;
+  timeEl.innerHTML =
+    '<span class="timePlayed"></span> <span class="timeSep">/</span> <span class="timeTotal"></span> <span class="timeRemain"></span>';
+  timeNodes = {
+    root: timeEl,
+    played: timeEl.querySelector('.timePlayed'),
+    total: timeEl.querySelector('.timeTotal'),
+    remain: timeEl.querySelector('.timeRemain'),
+  };
+  return timeNodes;
+}
+function renderPlayerTime(current, duration, force = false) {
+  const hudEl = $('#hud');
+  if (!force && !state.seekPreview && hudEl?.classList.contains('hide')) return;
   const timeEl = $('#time'),
     progressEl = $('#progress'),
     validDuration = Number.isFinite(duration) && duration > 0,
-    safeCurrent = Math.max(0, Number.isFinite(current) ? current : 0);
-  if (timeEl) {
+    safeCurrent = Math.max(0, Number.isFinite(current) ? current : 0),
+    curSec = Math.floor(safeCurrent),
+    durSec = validDuration ? Math.floor(duration) : 0,
+    timeKey = validDuration ? curSec + '|' + durSec : curSec + '|0';
+  if (timeEl && (force || timeKey !== lastTimeKey)) {
+    lastTimeKey = timeKey;
     if (validDuration) {
-      const remain = Math.max(0, duration - safeCurrent);
-      timeEl.innerHTML =
-        '<span class="timePlayed">' +
-        esc(clock(safeCurrent)) +
-        '</span> <span class="timeSep">/</span> <span class="timeTotal">' +
-        esc(clock(duration)) +
-        '</span> <span class="timeRemain">剩余 ' +
-        esc(clock(remain)) +
-        '</span>';
+      const nodes = ensureTimeNodes(timeEl),
+        remain = Math.max(0, duration - safeCurrent),
+        playedStr = clock(safeCurrent),
+        totalStr = clock(duration),
+        remainStr = '剩余 ' + clock(remain);
+      if (nodes.played.textContent !== playedStr) nodes.played.textContent = playedStr;
+      if (nodes.total.textContent !== totalStr) nodes.total.textContent = totalStr;
+      if (nodes.remain.textContent !== remainStr) nodes.remain.textContent = remainStr;
     } else {
+      timeNodes = null;
       timeEl.textContent = clock(safeCurrent) + ' / 00:00';
     }
   }
   if (progressEl) {
-    progressEl.style.width =
-      (validDuration ? Math.min(100, Math.max(0, (safeCurrent / duration) * 100)) : 0) + '%';
+    const pct = validDuration
+      ? Math.round(Math.min(100, Math.max(0, (safeCurrent / duration) * 100)) * 20) / 20
+      : 0;
+    if (force || pct !== lastProgressPct) {
+      lastProgressPct = pct;
+      progressEl.style.width = pct + '%';
+    }
   }
 }
 function hideControls() {
@@ -113,8 +144,13 @@ function hideControls() {
 }
 hud = function () {
   if ($('#player').hidden) return;
-  updatePlayerClock();
-  $('#hud').classList.remove('hide');
+  const hudEl = $('#hud'),
+    wasHidden = hudEl.classList.contains('hide');
+  if (wasHidden) {
+    updatePlayerClock();
+    hudEl.classList.remove('hide');
+    renderPlayerTime(state.seekPreview?.target ?? video.currentTime, video.duration, true);
+  }
   clearTimeout(state.hudTimer);
   state.hudTimer = setTimeout(hideControls, 5000);
 };
@@ -139,19 +175,22 @@ function seekBy(delta) {
   hideControls();
   const distance = preview.target - preview.initial,
     offsetSeconds = Math.abs(Math.round(distance));
-  seekOverlay.innerHTML =
-    '<span class="seekBadge">' +
-    (distance < 0 ? '◀ −' : '▶ ＋') +
-    offsetSeconds +
-    ' 秒</span> <span class="seekTime"><span class="seekTarget">' +
-    esc(clock(preview.target)) +
-    '</span><span class="seekTotal"> / ' +
-    esc(clock(duration)) +
-    '</span></span>';
-  renderPlayerTime(preview.target, duration);
+  if (!seekNodes || !seekNodes.badge.isConnected) {
+    seekOverlay.innerHTML =
+      '<span class="seekBadge"></span> <span class="seekTime"><span class="seekTarget"></span><span class="seekTotal"></span></span>';
+    seekNodes = {
+      badge: seekOverlay.querySelector('.seekBadge'),
+      target: seekOverlay.querySelector('.seekTarget'),
+      total: seekOverlay.querySelector('.seekTotal'),
+    };
+  }
+  seekNodes.badge.textContent = (distance < 0 ? '◀ −' : '▶ ＋') + offsetSeconds + ' 秒';
+  seekNodes.target.textContent = clock(preview.target);
+  seekNodes.total.textContent = ' / ' + clock(duration);
+  renderPlayerTime(preview.target, duration, true);
   seekOverlay.hidden = false;
   clearTimeout(seekTimer);
-  seekTimer = setTimeout(commitSeekPreview, 650);
+  seekTimer = setTimeout(commitSeekPreview, 300);
 }
 let seekSequence = 0;
 async function commitSeekPreview() {
@@ -184,8 +223,25 @@ function cancelSeekPreview() {
   state.seekPreview = null;
   state.seekOperation = null;
 }
+function scrollPanelTarget(el, preRect) {
+  if (!el) return;
+  const panelEl = el.closest?.('.panel');
+  if (!panelEl) {
+    el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    return;
+  }
+  const pr = panelEl.getBoundingClientRect(),
+    er = preRect || el.getBoundingClientRect();
+  if (pr.height <= 0 || er.height <= 0) return;
+  const pad = 28;
+  if (er.top < pr.top + pad)
+    panelEl.scrollTop = Math.max(0, panelEl.scrollTop + er.top - (pr.top + pad));
+  else if (er.bottom > pr.bottom - pad)
+    panelEl.scrollTop = Math.max(0, panelEl.scrollTop + er.bottom - (pr.bottom - pad));
+}
 function closePanel() {
   clearTimeout(panelTimer);
+  clearTimeout(state.dialogImageTimer);
   playerNavigator?.dispose();
   playerNavigator = null;
   dialog.classList.remove('dialogTheater');
@@ -193,7 +249,7 @@ function closePanel() {
   dialog.innerHTML = '';
   if (!$('#player').hidden) {
     hud();
-    (panelOpener?.isConnected && !panelOpener.disabled ? panelOpener : $('#pause')).focus();
+    focusNoScroll(panelOpener?.isConnected && !panelOpener.disabled ? panelOpener : $('#pause'));
   }
   panelOpener = null;
 }
@@ -202,9 +258,14 @@ function focusPanelSelection() {
     dialog.querySelector(
       '[aria-checked="true"]:not(:disabled),[aria-current="true"]:not(:disabled)',
     ) || dialog.querySelector('button:not(:disabled),input:not(:disabled),select:not(:disabled)');
-  el?.focus();
-  el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  hydrateImages();
+  focusNoScroll(el);
+  const runAfterPaint = () => {
+    if (dialog.hidden) return;
+    if (dialog.classList.contains('dialogTheater')) scrollPanelTarget(el);
+    if (dialog.querySelector('[data-img]')) hydrateImages(dialog);
+  };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(runAfterPaint);
+  else setTimeout(runAfterPaint, 0);
 }
 function panel(title, html, footer = true) {
   if (dialog.hidden) panelOpener = document.activeElement;
@@ -555,13 +616,38 @@ function parseSubtitles(text) {
     .filter((x) => Number.isFinite(x.start) && Number.isFinite(x.end))
     .sort((a, b) => a.start - b.start);
 }
+let lastSubtitleText = null,
+  lastSubtitleSize = 0,
+  lastSubtitleCueIdx = 0,
+  lastSubtitleCuesRef = null;
 function renderSubtitles() {
-  let t = video.currentTime - subtitleOffset;
-  $('#subtitles').textContent = subtitleCues
-    .filter((x) => x.start <= t && t < x.end)
-    .map((x) => x.text)
-    .join('\n');
-  $('#subtitles').style.fontSize = subtitleSize + 'px';
+  const el = $('#subtitles');
+  if (!el) return;
+  let text = '';
+  if (subtitleCues.length) {
+    if (lastSubtitleCuesRef !== subtitleCues) {
+      lastSubtitleCuesRef = subtitleCues;
+      lastSubtitleCueIdx = 0;
+    }
+    const t = video.currentTime - subtitleOffset;
+    let i = Math.min(lastSubtitleCueIdx, subtitleCues.length - 1);
+    while (i > 0 && subtitleCues[i].start > t) i--;
+    while (i < subtitleCues.length && subtitleCues[i].end <= t) i++;
+    lastSubtitleCueIdx = i;
+    const active = [];
+    for (let j = i; j < subtitleCues.length && subtitleCues[j].start <= t; j++) {
+      if (t < subtitleCues[j].end) active.push(subtitleCues[j].text);
+    }
+    text = active.join('\n');
+  }
+  if (text !== lastSubtitleText) {
+    lastSubtitleText = text;
+    el.textContent = text;
+  }
+  if (subtitleSize !== lastSubtitleSize) {
+    lastSubtitleSize = subtitleSize;
+    el.style.fontSize = subtitleSize + 'px';
+  }
 }
 function speedPanel() {
   panel(
@@ -949,42 +1035,94 @@ video.addEventListener('ended', () => {
   if (autoNext) changeEpisode(1);
 });
 function moveFocus(root, k) {
-  let active = document.activeElement,
-    r = active.getBoundingClientRect(),
+  let active = document.activeElement;
+  if (root.id === 'hud' && (k === 37 || k === 39)) {
+    const controls = $('#controls');
+    if (controls && active?.parentElement === controls) {
+      const next = nextSiblingFocusable(active, k === 39 ? 1 : -1);
+      if (next) focusNoScroll(next);
+      return;
+    }
+  }
+  if (root === dialog && !dialog.classList.contains('dialogTheater') && (k === 38 || k === 40)) {
+    const items = [
+      ...dialog.querySelectorAll(
+        'button:not(:disabled),input:not(:disabled),select:not(:disabled)',
+      ),
+    ];
+    const idx = items.indexOf(active);
+    if (idx >= 0) {
+      const target = items[idx + (k === 40 ? 1 : -1)];
+      if (target) {
+        focusNoScroll(target);
+        if (items.length > 8) scrollPanelTarget(target);
+      }
+      return;
+    }
+  }
+  if (
+    root === dialog &&
+    dialog.classList.contains('dialogTheater') &&
+    active?.parentElement?.classList.contains('episodes')
+  ) {
+    const grid = active.parentElement;
+    const target = typeof gridFastTarget === 'function' ? gridFastTarget(grid, active, k) : null;
+    if (target) {
+      focusNoScroll(target);
+      scrollPanelTarget(target);
+      return;
+    }
+  }
+  if (!active || !root.contains(active)) {
+    const first = root.querySelector(
+      'button:not(:disabled),input:not(:disabled),select:not(:disabled)',
+    );
+    if (first) {
+      focusNoScroll(first);
+      scrollPanelTarget(first);
+    }
+    return;
+  }
+  let r = active.getBoundingClientRect(),
     cx = r.x + r.width / 2,
     cy = r.y + r.height / 2,
     best = null,
-    score = Infinity;
-  root
-    .querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled)')
-    .forEach((el) => {
-      if (el === active || !el.offsetWidth) return;
-      let b = el.getBoundingClientRect(),
-        dx = b.x + b.width / 2 - cx,
-        dy = b.y + b.height / 2 - cy;
-      if (
-        (k === 37 && dx >= -5) ||
-        (k === 39 && dx <= 5) ||
-        (k === 38 && dy >= -5) ||
-        (k === 40 && dy <= 5)
-      )
-        return;
-      let horizontal = k === 37 || k === 39,
-        overlap = horizontal
-          ? Math.min(r.bottom, b.bottom) > Math.max(r.top, b.top)
-          : Math.min(r.right, b.right) > Math.max(r.left, b.left),
-        s =
-          (horizontal ? Math.abs(dx) : Math.abs(dy)) +
-          (horizontal ? Math.abs(dy) : Math.abs(dx)) * (overlap ? 1.5 : 3.2) +
-          (overlap ? 0 : 120);
-      if (s < score) {
-        score = s;
-        best = el;
-      }
-    });
+    bestRect = null,
+    score = Infinity,
+    horizontal = k === 37 || k === 39;
+  const list = root.querySelectorAll(
+    'button:not(:disabled),input:not(:disabled),select:not(:disabled)',
+  );
+  for (let i = 0; i < list.length; i++) {
+    const el = list[i];
+    if (el === active) continue;
+    const b = el.getBoundingClientRect();
+    if (b.width <= 0 && el.offsetWidth <= 0) continue;
+    const dx = b.x + b.width / 2 - cx,
+      dy = b.y + b.height / 2 - cy;
+    if (
+      (k === 37 && dx >= -5) ||
+      (k === 39 && dx <= 5) ||
+      (k === 38 && dy >= -5) ||
+      (k === 40 && dy <= 5)
+    )
+      continue;
+    const overlap = horizontal
+        ? Math.min(r.bottom, b.bottom) > Math.max(r.top, b.top)
+        : Math.min(r.right, b.right) > Math.max(r.left, b.left),
+      s =
+        (horizontal ? Math.abs(dx) : Math.abs(dy)) +
+        (horizontal ? Math.abs(dy) : Math.abs(dx)) * (overlap ? 1.5 : 3.2) +
+        (overlap ? 0 : 120);
+    if (s < score) {
+      score = s;
+      best = el;
+      bestRect = b;
+    }
+  }
   if (best) {
-    best.focus();
-    best.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    focusNoScroll(best);
+    scrollPanelTarget(best, bestRect);
   }
 }
 window.addEventListener(
@@ -1008,7 +1146,7 @@ window.addEventListener(
         return;
       }
       if ([37, 38, 39, 40].includes(k)) {
-        if (['INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
+        if (document.activeElement.tagName === 'INPUT' && [37, 39].includes(k)) return;
         e.preventDefault();
         moveFocus(dialog, k);
       } else if (k === 13 && !['INPUT', 'SELECT'].includes(document.activeElement.tagName)) {
@@ -1074,13 +1212,14 @@ dialog.addEventListener(
   'scroll',
   () => {
     clearTimeout(state.dialogImageTimer);
-    state.dialogImageTimer = setTimeout(hydrateImages, 100);
+    state.dialogImageTimer = setTimeout(() => hydrateImages(dialog), 120);
   },
   true,
 );
 dialog.addEventListener('focusin', () => {
   panelActivity();
-  hydrateImages();
+  clearTimeout(state.dialogImageTimer);
+  state.dialogImageTimer = setTimeout(() => hydrateImages(dialog), 120);
 });
 dialog.addEventListener('click', panelActivity);
 dialog.addEventListener('input', () => clearTimeout(panelTimer));

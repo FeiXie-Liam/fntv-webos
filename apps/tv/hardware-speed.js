@@ -231,6 +231,11 @@ class HardwareRatePlayback {
   }
   async transitionTo(position, rate, kind) {
     if (this.disposed) return;
+    if (!this.sink) {
+      if (kind === 'seek') this.position = position;
+      this.rate = rate;
+      return;
+    }
     if (this.transition) {
       // 连续按键只保留最后一个目标，避免并发操作同一个 SourceBuffer。
       this.nextControl = { position, rate, kind };

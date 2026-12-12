@@ -24,6 +24,15 @@ function parseIndexedAudio(buffer) {
   if (offset !== buffer.byteLength) throw Error('音频数据长度不匹配');
   return { ...metadata, packets };
 }
+function indexedAudioCodec(name) {
+  const c = String(name || '').toLowerCase();
+  if (/truehd/.test(c)) return 'truehd';
+  if (/mlp/.test(c)) return 'mlp';
+  if (/eac3|ec-3|e-ac-3/.test(c)) return 'eac3';
+  if (/ac3|ac-3/.test(c)) return 'ac3';
+  if (/dts|dca/.test(c)) return 'dts';
+  return '';
+}
 class IndexedAudioSource {
   constructor(p, start) {
     this.p = p;
@@ -37,10 +46,10 @@ class IndexedAudioSource {
     this.stats = { bytes: 0, chunks: 0 };
     const track = p.streams.audio_streams.find((a) => a.guid === p.audioGuid);
     this.track = track;
-    this.codec = /truehd/i.test(track.codec_name) ? 'truehd' : 'dts';
+    this.codec = indexedAudioCodec(track?.codec_name) || 'dts';
     this.config = {
-      sampleRate: Number(track.sample_rate) || 48000,
-      numberOfChannels: Number(track.channels) || 2,
+      sampleRate: Number(track?.sample_rate) || 48000,
+      numberOfChannels: Number(track?.channels) || 2,
     };
   }
   async read() {
@@ -157,8 +166,10 @@ async function openLocalAudioSamples(p, start, register) {
     iterator = new Mediabunny.AudioSampleSink(track).samples(Math.max(0, start - 0.15));
     return { input: source, iterator, reader: 'shared-container' };
   }
+  const selectedAudio = p.streams.audio_streams.find((a) => a.guid === p.audioGuid);
   const indexed =
     relayConfig?.features?.indexedAudio &&
+    !!indexedAudioCodec(selectedAudio?.codec_name) &&
     (/mkv|matroska/i.test(p.v.wrapper || '') || /\.mkv$/i.test(p.file?.file_name || ''));
   if (indexed) {
     const source = new IndexedAudioSource(p, start);
