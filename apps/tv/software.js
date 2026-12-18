@@ -17,23 +17,33 @@ class AudioTempo {
     this.worker = new Worker('tempo-worker.js');
     this.pending = new Map();
     this.id = 0;
+    this.closed = false;
     this.worker.onmessage = ({ data }) => {
       const promise = this.pending.get(data.id);
       if (!promise) return;
       this.pending.delete(data.id);
+      clearTimeout(promise.timer);
       if (data.error) promise.reject(Error(data.error));
       else promise.resolve(data.samples ? new Float32Array(data.samples) : null);
     };
     this.worker.onerror = (e) => {
-      for (const p of this.pending.values()) p.reject(Error(e.message || '音频变速失败'));
-      this.pending.clear();
+      this.fail(Error(e.message || '音频变速失败'));
     };
   }
   call(data, transfer = []) {
+    if (this.closed) return Promise.reject(Error('音频变速器已关闭'));
     return new Promise((resolve, reject) => {
       const id = ++this.id;
-      this.pending.set(id, { resolve, reject });
-      this.worker.postMessage({ ...data, id }, transfer);
+      const timer = setTimeout(
+        () => this.fail(Error('音频变速处理超时')),
+        data.type === 'init' ? 10000 : 5000,
+      );
+      this.pending.set(id, { resolve, reject, timer });
+      try {
+        this.worker.postMessage({ ...data, id }, transfer);
+      } catch (error) {
+        this.fail(error);
+      }
     });
   }
   init(sampleRate, tempo) {
@@ -42,10 +52,18 @@ class AudioTempo {
   process(samples) {
     return this.call({ type: 'process', samples: samples.buffer }, [samples.buffer]);
   }
-  dispose() {
+  fail(error) {
+    if (this.closed) return;
+    this.closed = true;
     this.worker.terminate();
-    for (const p of this.pending.values()) p.reject(Error('音频处理已取消'));
+    for (const p of this.pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(error);
+    }
     this.pending.clear();
+  }
+  dispose() {
+    this.fail(Error('音频处理已取消'));
   }
 }
 class SoftwarePlayback {
@@ -447,7 +465,7 @@ loadPlayback = async function (resume) {
     ]);
     if (state.play !== p || softwarePlayback !== engine) return;
     updatePlayingInfo();
-    if (p.subtitleGuid !== '_no_display_') await loadSubtitle(p.subtitleGuid, true);
+    if (p.subtitleGuid !== '_no_display_') loadSubtitle(p.subtitleGuid, true).catch(fail);
     log('softwareStarted', { codec: p.v.codec_name, width: p.v.width, height: p.v.height });
   } catch (e) {
     if (engine.disposed || state.play !== p) return;
@@ -461,15 +479,32 @@ loadPlayback = async function (resume) {
 };
 modePanel = function () {
   const p = state.play,
-    current = p.decoder === 'software' ? 'software' : 'hardware',
+    canRemux = typeof useHardwareRate === 'function' && playbackPlan(p, 1).canRemux,
+    originalOnly = canRemux && directNeedsOriginalSpeed({ ...p, decoder: 'hardware' }),
+    current =
+      p.decoder === 'software'
+        ? 'software'
+        : canRemux && (p.disableHardwareRate || p.engineDecision?.engine === 'direct')
+          ? 'direct'
+          : 'hardware',
     reason = softwareSupport(p);
   panel(
     '解码方式',
     '<button class="choice" data-decoder="hardware" role="radio" aria-checked="' +
       (current === 'hardware') +
-      '">硬件解码' +
+      '">' +
+      (canRemux ? '硬件解码 · MSE 倍速' : '硬件解码 · LG 原生') +
       (current === 'hardware' ? ' ✓' : '') +
-      '</button><button class="choice" data-decoder="software" role="radio" aria-checked="' +
+      '</button>' +
+      (canRemux
+        ? '<button class="choice" data-decoder="direct" role="radio" aria-checked="' +
+          (current === 'direct') +
+          '">硬件解码 · LG 原生直放' +
+          (originalOnly ? ' · 仅 1×' : '') +
+          (current === 'direct' ? ' ✓' : '') +
+          '</button>'
+        : '') +
+      '<button class="choice" data-decoder="software" role="radio" aria-checked="' +
       (current === 'software') +
       '" ' +
       (reason ? 'disabled' : '') +
@@ -477,6 +512,11 @@ modePanel = function () {
       (current === 'software' ? ' ✓' : '') +
       (reason ? ' · ' + esc(reason) : '') +
       '</button><p class="help">' +
+      (canRemux
+        ? originalOnly
+          ? '此片原生直放仅使用 1×。选择其他倍速时自动切回 MSE，避免快放时画面跳帧、声音中断。'
+          : '直放仅对本次播放生效。倍速、声音和音轨切换受电视支持限制。'
+        : '') +
       (reason ? '' : '软件解码由电视 CPU 处理，性能和画质处理效果可能与硬件解码不同。') +
       '</p>',
   );
@@ -494,10 +534,20 @@ modePanel = function () {
           paused = video.paused;
         clearTimeout(panelTimer);
         try {
-          await saveProgress();
-          p.decoder = decoder;
+          saveProgress().catch(fail);
+          p.decoder = decoder === 'software' ? 'software' : 'hardware';
+          p.engineChoice = decoder === 'hardware' ? 'mse' : decoder;
+          p.directFailed = p.mseFailed = false;
+          p.disableHardwareRate = decoder === 'direct';
+          if (p.disableHardwareRate && originalOnly) playbackRate = 1;
+          p.nativeRate = null;
+          p.rateSerial = (p.rateSerial || 0) + 1;
+          p.rateApplying = null;
+          p.hardwareStats = null;
+          p.audioStats = null;
           closePanel();
           await loadPlayback(position);
+          if (state.play !== p) return;
           if (paused) video.pause();
           updatePlayingInfo();
         } catch (e) {

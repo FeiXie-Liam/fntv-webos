@@ -1,0 +1,78 @@
+[
+  {
+    "file": "brotli-source.tgz",
+    "url": "https://codeload.github.com/google/brotli/tar.gz/e61745a6b7add50d380cfd7d3883dd6c62fc2c71",
+    "commit": "e61745a6b7add50d380cfd7d3883dd6c62fc2c71",
+    "sha256": "280a7d0963ff6302f003c0bb4f414405924e1393ca70d5c61cc30d98ddaf2f49",
+    "bytes": 487278
+  },
+  {
+    "file": "expat-source.tgz",
+    "url": "https://codeload.github.com/libexpat/libexpat/tar.gz/654d2de0da85662fcc7644a7acd7c2dd2cfb21f0",
+    "commit": "654d2de0da85662fcc7644a7acd7c2dd2cfb21f0",
+    "sha256": "81e02291cffb1cbba6669886b9943fa9c61bcdaac577017638737c19f35a0d0b",
+    "bytes": 8322150
+  },
+  {
+    "file": "fontconfig-source.tgz",
+    "url": "https://codeload.github.com/sailfishos-mirror/fontconfig/tar.gz/c45e09df1ef235d653d56aef05012f6a3cc57979",
+    "commit": "c45e09df1ef235d653d56aef05012f6a3cc57979",
+    "sha256": "a7d682fe36183a70f222da0667d91f48c236d0dfae6f70ba22e519f8b31ca326",
+    "bytes": 557528
+  },
+  {
+    "file": "freetype-source.tgz",
+    "url": "https://codeload.github.com/freetype/freetype/tar.gz/e8ebfe988b5f57bfb9a3ecb13c70d9791bce9ecf",
+    "commit": "e8ebfe988b5f57bfb9a3ecb13c70d9791bce9ecf",
+    "sha256": "1de6abbd7d2d0605cbf9eac8002ac481392e90cf1f491b6c16f56b88fa3bb58a",
+    "bytes": 2486005
+  },
+  {
+    "file": "fribidi-source.tgz",
+    "url": "https://codeload.github.com/fribidi/fribidi/tar.gz/6428d8469e536bcbb6e12c7b79ba6659371c435a",
+    "commit": "6428d8469e536bcbb6e12c7b79ba6659371c435a",
+    "sha256": "7920b7d33f1e3945134745a8c665ca5bc748b9d907b3a03b1a6d481a77c0ae7f",
+    "bytes": 2110394
+  },
+  {
+    "file": "harfbuzz-source.tgz",
+    "url": "https://codeload.github.com/harfbuzz/harfbuzz/tar.gz/970321db7bddbe8c579b73751fc655a924ea3ce6",
+    "commit": "970321db7bddbe8c579b73751fc655a924ea3ce6",
+    "sha256": "b2ae80dedff4fb9d3d24d41b1810ed372ce87a6a55d144b43765a37b80d9ef39",
+    "bytes": 35013210
+  },
+  {
+    "file": "libass-source.tgz",
+    "url": "https://codeload.github.com/libass/libass/tar.gz/bef4b43ef1882b77f789f611d9cd24271ccdd65b",
+    "commit": "bef4b43ef1882b77f789f611d9cd24271ccdd65b",
+    "sha256": "f4fb6f20e644d0d26eac404d8baea5d2fdb9f0f74bae38d81a37e77a5616349e",
+    "bytes": 286216
+  },
+  {
+    "file": "libass-wasm-4.1.0.tgz",
+    "url": "https://registry.npmjs.org/libass-wasm/-/libass-wasm-4.1.0.tgz",
+    "integrity": "+RbYT/uuI6VHExCmGyUuMg3A2gQOaCRTzSn8GGDSf3q4cEoUNiINd9u4RGfZXA1UKafW+Hv8bmcKIX4FKbSh0Q==",
+    "sha256": "79129acd3465ca50413903c7e04efdc6b0c503bfdad25af3c5fd8146e432791f",
+    "bytes": 2521081
+  },
+  {
+    "file": "NOTO-LICENSE.txt",
+    "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/LICENSE",
+    "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+    "bytes": 4301
+  },
+  {
+    "file": "NotoSansCJKsc-Regular.otf",
+    "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf",
+    "blob": "dc15562470b4f842321894787a0d066879ccff8b",
+    "sha256": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",
+    "bytes": 16437364
+  },
+  {
+    "file": "octopus-source.tgz",
+    "url": "https://codeload.github.com/libass/JavascriptSubtitlesOctopus/tar.gz/0b0f95a38879caf132a5516a16e8b2e2cb0382e0",
+    "commit": "0b0f95a38879caf132a5516a16e8b2e2cb0382e0",
+    "sha256": "70a3faa9f244c0c197bf0aae12fd9a3ebcf584413f371dd8b7cb8dc38217e460",
+    "bytes": 239319
+  }
+]

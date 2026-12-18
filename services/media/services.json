@@ -5,7 +5,17 @@
     {
       "name": "org.fntv.webos.service",
       "description": "Authenticated native media relay",
-      "commands": [{ "name": "configure" }, { "name": "status" }, { "name": "clear" }]
+      "commands": [
+        { "name": "configure" },
+        { "name": "status" },
+        { "name": "discoverServers" },
+        { "name": "clear" },
+        { "name": "prepareConnection" },
+        { "name": "releaseConnections" },
+        { "name": "discardConnection" },
+        { "name": "inspectCertificate" },
+        { "name": "revokeCertificateTrust" }
+      ]
     }
   ]
 }

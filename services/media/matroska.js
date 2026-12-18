@@ -105,6 +105,7 @@ class MatroskaReader {
           codec = byId(tracks.b, t, 0x86);
         if (num && type && codec) {
           const duration = byId(tracks.b, t, 0x23e383),
+            privateData = byId(tracks.b, t, 0x63a2),
             delay = byId(tracks.b, t, 0x56aa),
             audio = byId(tracks.b, t, 0xe1),
             frequency = audio && byId(tracks.b, audio, 0xb5),
@@ -118,6 +119,11 @@ class MatroskaReader {
             number: value(tracks.b, num),
             type: value(tracks.b, type),
             codec: tracks.b.toString('utf8', codec.data, codec.end),
+            subtitleHeader:
+              privateData &&
+              /^S_TEXT\/(ASS|SSA)$/.test(tracks.b.toString('utf8', codec.data, codec.end))
+                ? tracks.b.toString('utf8', privateData.data, privateData.end)
+                : '',
             defaultDuration: duration ? value(tracks.b, duration) / 1e9 : 0,
             codecDelay: delay ? value(tracks.b, delay) / 1e9 : 0,
             sampleRate: frequency
@@ -155,6 +161,10 @@ class MatroskaReader {
       tracks: trackList,
       points,
       segmentEnd: Number.isSafeInteger(segment.end) ? segment.end : Number.MAX_SAFE_INTEGER,
+      attachmentsOffset:
+        locations[0x1941a469] !== undefined
+          ? locations[0x1941a469]
+          : (entries.find((entry) => entry.id === 0x1941a469) || {}).start,
     };
     return this.meta;
   }
@@ -212,9 +222,16 @@ class MatroskaReader {
     while (this.cache.size > 4) this.cache.delete(this.cache.keys().next().value);
     return result;
   }
-  async indexedSubtitles(trackIndex, time) {
+  async indexedSubtitles(trackIndex, time, cancelled) {
     const meta = await this.init(),
       track = meta.tracks[trackIndex];
+    if (track && track.codec === 'S_HDMV/PGS') {
+      if (!this.pgsReader) {
+        const { MatroskaPgsReader } = require('./matroska-pgs');
+        this.pgsReader = new MatroskaPgsReader(this);
+      }
+      return this.pgsReader.subtitles(trackIndex, time, cancelled);
+    }
     if (
       !track ||
       track.type !== 17 ||
@@ -248,7 +265,8 @@ class MatroskaReader {
       if (!num || num.value !== track.number) continue;
       const data = block.data + num.length;
       if (data + 3 > block.end || b[data + 2] & 6) continue;
-      let text = b.toString('utf8', data + 3, block.end);
+      const packet = b.toString('utf8', data + 3, block.end);
+      let text = packet;
       if (track.codec !== 'S_TEXT/UTF8') text = text.split(',').slice(8).join(',');
       text = text
         .replace(/\{[^}]*\}/g, '')
@@ -259,6 +277,7 @@ class MatroskaReader {
         start: point.time,
         end: point.time + (duration ? (value(b, duration) * meta.scale) / 1e9 : 5),
         text,
+        assPacket: track.codec === 'S_TEXT/UTF8' ? undefined : packet,
       };
       this.cache.set(key, cue);
       out.push(cue);
@@ -267,6 +286,7 @@ class MatroskaReader {
     return {
       cues: out,
       track: track.codec,
+      assHeader: track.subtitleHeader || undefined,
       windowStart: points[index].time,
       windowEnd: points[Math.min(points.length - 1, index + 4)].time,
     };

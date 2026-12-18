@@ -12,38 +12,54 @@ let routeGeneration = 0,
   selectedOrder = 'DESC',
   selectedType = '';
 const coreApi = api;
-api = async function (path, data, method) {
+api = async function (path, data, method, options = {}) {
   let timeout = new AbortController(),
-    timer = setTimeout(() => timeout.abort(), 20000);
+    timer = setTimeout(() => timeout.abort(), options.timeout || 20000);
+  const abort = () => timeout.abort();
+  if (options.signal?.aborted) abort();
+  else options.signal?.addEventListener('abort', abort, { once: true });
   try {
-    let u = new URL('/v/api/' + (path.startsWith('v2/') ? path : 'v1/' + path), state.base),
+    const logicalPath = '/v/api/' + (path.startsWith('v2/') ? path : 'v1/' + path);
+    let u =
+        typeof nasUrl === 'function'
+          ? nasUrl(options.base || state.base, logicalPath)
+          : new URL(logicalPath, options.base || state.base),
       body = data === undefined ? '' : JSON.stringify(data),
       q = [...u.searchParams]
         .sort()
         .map(([k, v]) => k + '=' + v)
         .join('&');
-    let r = await fetch(u.href, {
-      method: method || (data === undefined ? 'GET' : 'POST'),
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: state.token,
-        authx: signature(u.pathname, data === undefined ? q : body),
+    const send = typeof fetchNas === 'function' ? fetchNas : fetch;
+    let r = await send(
+      u.href,
+      {
+        method: method || (data === undefined ? 'GET' : 'POST'),
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: options.token ?? state.token,
+          authx: signature(logicalPath.split('?')[0], data === undefined ? q : body),
+        },
+        body: body || undefined,
+        signal: timeout.signal,
       },
-      body: body || undefined,
-      signal: timeout.signal,
-    });
+      { base: options.base || state.base, session: options.session },
+    );
     if (!r.ok) throw Error('HTTP ' + r.status);
     let j = await r.json();
     if (j.code !== 0) {
       if (j.code === 401 || j.code === 1001) throw Error('登录已失效，请重新登录');
-      throw Error(j.msg || '服务器错误 ' + j.code);
+      const error = Error(j.msg || '服务器错误 ' + j.code);
+      error.code = j.code;
+      throw error;
     }
     return j.data;
   } catch (e) {
+    if (options.signal?.aborted) throw new DOMException('请求已取消', 'AbortError');
     if (e.name === 'AbortError') throw Error('服务器响应超时，请检查连接');
     throw e;
   } finally {
     clearTimeout(timer);
+    options.signal?.removeEventListener('abort', abort);
   }
 };
 navbar = function () {
@@ -324,7 +340,7 @@ function bindHeroActions(item) {
         guid = resume.guid;
         ts = resume.ts;
       }
-      if (guid) await play(guid, ts);
+      if (guid) await play(guid, Number(ts) > 0 ? ts : undefined);
       else openItem(item);
     } catch (e) {
       fail(e);
@@ -500,20 +516,37 @@ login = function () {
   );
   $('#login').onsubmit = async (e) => {
     e.preventDefault();
+    const form = $('#login'),
+      button = form.querySelector('button[type="submit"]');
+    if (button.disabled) return;
+    button.disabled = true;
     try {
       let url = new URL($('#server').value);
       if (!['http:', 'https:'].includes(url.protocol)) throw Error('请输入 http 或 https 地址');
+      const username = $('#username').value.trim();
+      let d = await api(
+        'v2/user/loginByPassword',
+        {
+          username,
+          password: C.SHA256($('#password').value).toString(),
+        },
+        undefined,
+        { base: url.origin, token: '' },
+      );
+      if (!form.isConnected) return;
+      if (!d?.token) throw Error('服务器未返回登录令牌');
       state.base = url.origin;
-      let d = await api('v2/user/loginByPassword', {
-        username: $('#username').value,
-        password: C.SHA256($('#password').value).toString(),
-      });
       state.token = d.token;
+      localStorage.setItem('fntv.account', username);
       localStorage.setItem('fntv.server', state.base);
       localStorage.setItem('fntv.token', state.token);
+      $('#password').value = '';
+      if (typeof connectionChanged === 'function') connectionChanged(username);
       await route('home');
     } catch (err) {
       fail(err);
+    } finally {
+      if (button.isConnected) button.disabled = false;
     }
   };
 };
@@ -539,6 +572,7 @@ settings = function () {
   );
   $('#connection').onclick = login;
   $('#logout').onclick = () => {
+    if (typeof forgetConnection === 'function') forgetConnection();
     state.token = '';
     localStorage.removeItem('fntv.token');
     login();
@@ -546,6 +580,7 @@ settings = function () {
 };
 route = async function (r, opts = {}) {
   let gen = ++routeGeneration;
+  detailStreams = null;
   resetPendingImages();
   if (r !== 'detail') {
     state.detailNavigator?.dispose();
@@ -598,31 +633,240 @@ search = function () {
       esc(state.query || '') +
       '"><button class="primary">搜索</button></form><div id="results"></div>',
   );
+  let searchSequence = 0;
+  const form = $('#searchForm'),
+    results = $('#results');
+  const recent = typeof readViewing === 'function' ? readViewing('searches', []) : [];
+  if (recent.length) {
+    results.innerHTML =
+      '<p class="muted">最近搜索</p><div class="row">' +
+      recent
+        .map((q, i) => '<button data-search-history="' + i + '">' + esc(q) + '</button>')
+        .join('') +
+      '<button id="clearSearchHistory">清空搜索记录</button></div>';
+    results.querySelectorAll('[data-search-history]').forEach((button) => {
+      button.onclick = () => {
+        $('#query').value = recent[Number(button.dataset.searchHistory)];
+        form.requestSubmit();
+      };
+    });
+    $('#clearSearchHistory').onclick = () => {
+      storeViewing('searches', []);
+      results.innerHTML = '';
+    };
+  }
   $('#searchForm').onsubmit = async (e) => {
     e.preventDefault();
     let q = $('#query').value.trim();
     if (!q) return;
+    const request = ++searchSequence;
     state.query = q;
     $('#results').innerHTML = gridSkeletonHtml(6);
     try {
       let list = await api('search/list?q=' + encodeURIComponent(q));
+      if (request !== searchSequence || !form.isConnected) return;
+      if (typeof storeViewing === 'function')
+        storeViewing('searches', [q, ...recent.filter((x) => x !== q)].slice(0, 12));
       list = Array.isArray(list) ? list : list?.list || [];
       $('#results').innerHTML = list.length ? cards(list) : empty('没有搜索结果');
       wireCards(list);
       hydrateImages();
       $('#results button')?.focus();
     } catch (err) {
+      if (request !== searchSequence || !form.isConnected) return;
       $('#results').innerHTML = empty(err.message);
     }
   };
 };
+function sourceDescription(v, file, streams) {
+  const audio = (streams.audio_streams || []).filter((a) => a.media_guid === v.media_guid);
+  const subtitle = (streams.subtitle_streams || []).filter((s) => s.media_guid === v.media_guid);
+  const external = subtitle.filter((s) => s.is_external).length;
+  return (
+    [
+      v.width && v.height ? v.width + ' × ' + v.height : v.resolution_type,
+      v.color_range_type,
+      v.codec_name?.toUpperCase(),
+      Number(v.bps) > 0 && (v.bps / 1000000).toFixed(1) + ' Mbps',
+      Number(file?.size) > 0 && (file.size / 1073741824).toFixed(1) + ' GiB',
+      audio.length && audio.length + ' 音轨',
+      subtitle.length > external && subtitle.length - external + ' 内嵌',
+      external + ' 外挂',
+    ]
+      .filter(Boolean)
+      .join(' · ') || '原画'
+  );
+}
+async function playbackOptions(guid, opener, requestedVideo) {
+  if (!guid) return notify('暂无可播放剧集');
+  const account = state.token,
+    base = state.base;
+  const current = () => opener.isConnected && account === state.token && base === state.base;
+  panel('播放选项', '<p id="loadingSources" class="help">正在读取版本、音轨和字幕…</p>');
+  const loading = $('#loadingSources');
+  let streams;
+  try {
+    streams = await requestStreams(guid, true);
+  } catch (error) {
+    if (loading.isConnected && current()) {
+      loading.textContent = '读取失败，请返回后重试';
+      notify(error.message);
+    }
+    return;
+  }
+  if (!current() || !loading.isConnected) return;
+  const sources = streams.video_streams.filter((v) => v.guid && v.media_guid);
+  if (!sources.length) {
+    loading.textContent = '此项目没有可播放的版本';
+    return;
+  }
+  let v = sources.find((x) => x.guid === requestedVideo) || sources[0],
+    audioGuid = '',
+    subtitleGuid = '';
+  const file = (video) => streams.files.find((f) => f.guid === video.media_guid);
+  const sourceName = (video) => sourceDescription(video, file(video), streams);
+  function menu(focus = 'startSelected') {
+    if (!current()) return closePanel();
+    const audio = (streams.audio_streams || []).filter((a) => a.media_guid === v.media_guid);
+    const subtitles = (streams.subtitle_streams || []).filter(
+      (s) =>
+        subtitleBelongsToMedia(s, { v }) &&
+        (typeof supportsSubtitleTrack === 'function' ? supportsSubtitleTrack(s) : !s.is_bitmap),
+    );
+    const rows = [
+      [
+        'version',
+        '片源版本',
+        v.guid,
+        sources.map((video, i) => [
+          video.guid,
+          i + 1 + ' / ' + sources.length + ' · ' + sourceName(video),
+          file(video)?.file_name,
+        ]),
+      ],
+      [
+        'sound',
+        '音轨',
+        audioGuid,
+        [
+          ['', audio.length ? '按观影偏好选择' : '未检测到音轨'],
+          ...audio.map((a, i) => [
+            a.guid,
+            [a.title, a.language, a.codec_name?.toUpperCase(), a.channels && a.channels + ' 声道']
+              .filter(Boolean)
+              .join(' · ') || '音轨 ' + (i + 1),
+          ]),
+        ],
+      ],
+      [
+        'captions',
+        '字幕',
+        subtitleGuid,
+        [
+          ['', '按观影偏好选择'],
+          ['_no_display_', '关闭字幕'],
+          ...subtitles.map((s) => [
+            s.guid,
+            [
+              s.title,
+              s.language,
+              s.format,
+              s.is_external
+                ? subtitleMatchesMedia(s, { v })
+                  ? '外挂'
+                  : '其他版本外挂 · 请核对时间轴'
+                : '内嵌',
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          ]),
+        ],
+      ],
+    ];
+    panel(
+      '播放选项',
+      '<p class="sourceName">' +
+        esc(file(v)?.file_name || '') +
+        '</p>' +
+        rows
+          .map(
+            ([id, title, value, options]) =>
+              '<button class="choice sourceChoice" id="pick-' +
+              id +
+              '" ' +
+              (options.length === 1 ? 'disabled' : '') +
+              '><small>' +
+              title +
+              '</small>' +
+              esc(options.find((o) => o[0] === value)?.[1]) +
+              '</button>',
+          )
+          .join('') +
+        '<button class="choice primary" id="startSelected">播放所选版本</button><button class="choice" id="restartSelected">从头播放</button>',
+    );
+    focusNoScroll($('#' + focus));
+    for (const [id, title, value, options] of rows) {
+      $('#pick-' + id).onclick = () => {
+        panel(
+          '选择' + title,
+          options
+            .map(
+              ([key, label, extra], index) =>
+                '<button class="choice sourceChoice" role="radio" aria-checked="' +
+                (key === value) +
+                '" data-pick="' +
+                index +
+                '">' +
+                (key === value ? '✓ ' : '') +
+                esc(label) +
+                (extra ? '<small>' + esc(extra) + '</small>' : '') +
+                '</button>',
+            )
+            .join(''),
+        );
+        const backToMenu = () => menu('pick-' + id);
+        $('#closePanel').onclick = backToMenu;
+        $('#closePanel').dataset.returnToOptions = '1';
+        dialog.querySelectorAll('[data-pick]').forEach(
+          (button) =>
+            (button.onclick = () => {
+              const key = options[Number(button.dataset.pick)][0];
+              if (id === 'version' && v.guid !== key) {
+                v = sources.find((video) => video.guid === key);
+                audioGuid = '';
+                subtitleGuid = '';
+              } else if (id === 'sound') audioGuid = key;
+              else if (id === 'captions') subtitleGuid = key;
+              backToMenu();
+            }),
+        );
+        scrollPanelTarget(document.activeElement);
+      };
+    }
+    const start = (restart) => {
+      if (!current()) return closePanel();
+      closePanel();
+      state.playReturnFocus = opener;
+      return play(guid, restart ? 0 : undefined, restart, {
+        mediaGuid: v.media_guid,
+        videoGuid: v.guid,
+        audioGuid,
+        subtitleGuid,
+      });
+    };
+    $('#startSelected').onclick = () => start(false);
+    $('#restartSelected').onclick = () => start(true);
+  }
+  menu();
+}
 detail = async function (item) {
+  const generation = routeGeneration;
   state.detailNavigator?.dispose();
   state.detailNavigator = null;
   state.item = item;
   setMain(detailSkeletonHtml());
   const d = await api('item/' + item.guid);
-  if (state.item?.guid !== item.guid) return;
+  if (generation !== routeGeneration || state.item !== item) return;
   state.detail = d;
   setBackdropImage(itemBackdropPath(d, item), 'detail');
   hydrateImages();
@@ -653,7 +897,7 @@ detail = async function (item) {
           (d.watched_ts ? '继续播放 ' + clock(d.watched_ts) : '播放') +
           '</button><button id="start">从头播放</button>'
         : '<button id="play" class="primary">播放 / 选集</button>') +
-      '<button id="favorite">' +
+      '<button id="playOptions">版本 / 音轨 / 字幕</button><button id="favorite">' +
       (d.is_favorite ? '取消收藏' : '加入收藏') +
       '</button><button id="watched">' +
       (d.is_watched ? '标为未看' : '标为已看') +
@@ -680,33 +924,40 @@ detail = async function (item) {
   };
   if (!series) {
     $('#play').onclick = () => play(d.guid);
-    $('#start').onclick = () => play(d.guid, 0);
-    let streams = await api('stream/list/' + d.guid);
-    if (state.item?.guid !== d.guid) return;
+    $('#start').onclick = () => play(d.guid, 0, true);
+    $('#playOptions').onclick = (event) => playbackOptions(d.guid, event.currentTarget);
+    const host = $('#children');
+    let streams;
+    try {
+      streams = await requestStreams(d.guid, true);
+    } catch {
+      if (host.isConnected)
+        host.innerHTML = '<p class="help">片源列表暂不可用，选择播放选项可重试。</p>';
+      return;
+    }
+    if (!host.isConnected || state.item !== item) return;
     $('#children').innerHTML =
       '<h2>媒体文件</h2><div class="files">' +
       streams.files
         .map((f) => {
           let v = streams.video_streams.find((v) => v.media_guid === f.guid);
           return (
-            '<div class="fileRow"><b>' +
+            '<button class="fileRow" data-source="' +
+            esc(v?.guid) +
+            '" ' +
+            (v ? '' : 'disabled') +
+            '><b>' +
             esc(f.file_name) +
             '</b><span>' +
-            esc(
-              [
-                v?.codec_name,
-                v?.resolution_type,
-                v?.color_range_type,
-                Math.round((f.size / 1073741824) * 10) / 10 + ' GB',
-              ]
-                .filter(Boolean)
-                .join(' · '),
-            ) +
-            '</span></div>'
+            esc(v ? sourceDescription(v, f, streams) : '无可播放视频轨道') +
+            '</span></button>'
           );
         })
         .join('') +
       '</div>';
+    host.querySelectorAll('[data-source]').forEach((button) => {
+      button.onclick = () => playbackOptions(d.guid, button, button.dataset.source);
+    });
     return;
   }
   const [seasonResult, resume] = await Promise.all([
@@ -714,7 +965,7 @@ detail = async function (item) {
     seriesResume(d.guid),
   ]);
   const seasons = asList(seasonResult);
-  if (state.item?.guid !== d.guid) return;
+  if (generation !== routeGeneration || state.item !== item) return;
   state.detailNavigator?.dispose();
   $('#children').innerHTML = '<h2>剧集</h2><div id="detailEpisodes"></div>';
   const selected = resume.guid || d.play_item_guid;
@@ -735,6 +986,11 @@ detail = async function (item) {
     if (target) play(target);
     else notify('暂无可播放剧集');
   };
+  $('#playOptions').onclick = (event) =>
+    playbackOptions(
+      state.resumeGuid || selected || state.detailNavigator.episodes[0]?.guid,
+      event.currentTarget,
+    );
   await state.detailNavigator.ready;
 };
 const oldBack = back;
@@ -859,7 +1115,10 @@ function pumpThumbnails() {
     inFlightImages.set(job.url, entry);
     imageControllers.add(c);
     const timer = setTimeout(() => c.abort(), 10000);
-    fetch(job.url, { headers: { Authorization: state.token }, signal: c.signal })
+    (typeof fetchNas === 'function' ? fetchNas : fetch)(job.url, {
+      headers: { Authorization: state.token },
+      signal: c.signal,
+    })
       .then((r) => {
         if (!r.ok) throw Error('thumbnail');
         return r.blob();

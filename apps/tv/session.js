@@ -63,9 +63,9 @@ stop = async function () {
 };
 // The player function resolves the current global loadPlayback and saveProgress at call time.
 const playBeforeSession = play;
-play = async function (guid, start) {
+play = async function (...args) {
   await releaseMediaSession(state.play);
-  return playBeforeSession(guid, start);
+  return playBeforeSession(...args);
 };
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && state.play) {

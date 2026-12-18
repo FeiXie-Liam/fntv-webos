@@ -2,7 +2,7 @@
 
 // 解码与视频并行准备；暂停/缓冲只停输出，保留有界 PCM 缓存和正在读取的容器。
 class NativeAudioBridge {
-  constructor(p, start = 0, clock = nativeVideo) {
+  constructor(p, start = 0, clock = nativeVideo, rate = playbackRate) {
     this.video = clock;
     this.p = p;
     this.ctx = new AudioContext({ sampleRate: 48000 });
@@ -16,11 +16,13 @@ class NativeAudioBridge {
     this.running = false;
     this.disposed = false;
     this.anchor = null;
-    this.rate = playbackRate;
+    this.requestedRate = rate;
+    this.rate = rate;
     this.position = Math.max(0, start);
     this.stats = {
       frames: 0,
       samples: 0,
+      scheduledSeconds: 0,
       peak: 0,
       restarts: 0,
       errors: 0,
@@ -59,6 +61,7 @@ class NativeAudioBridge {
     this.outputEpoch++;
   }
   suspend() {
+    this.emptySince = null;
     if (this.running) this.position = this.video.currentTime;
     this.running = false;
     this.anchor = null;
@@ -99,7 +102,7 @@ class NativeAudioBridge {
     this.queue = [];
     this.position = Math.max(0, time);
     this.requestedPosition = this.position;
-    this.rate = playbackRate;
+    this.rate = this.requestedRate;
     const generation = this.generation;
     this.stats.restarts++;
     this.pump(generation, this.position).catch((e) => this.onError(e, generation));
@@ -125,8 +128,16 @@ class NativeAudioBridge {
     if (!this.alive()) return;
     if (this.rate !== playbackRate) {
       this.suspend();
+      this.requestedRate = playbackRate;
       this.prepare(this.video.currentTime);
     }
+    this.resume();
+  }
+  setDelay(seconds) {
+    if (!Number.isFinite(seconds) || seconds < -0.5 || seconds > 0.5 || !this.alive()) return;
+    this.suspend();
+    this.p.audioDelay = seconds;
+    this.audioCursor = -Infinity;
     this.resume();
   }
   async openSamples(generation, start) {
@@ -145,8 +156,25 @@ class NativeAudioBridge {
       if (this.alive(generation)) this.input = source;
       else source.dispose();
     };
-    if (!frames.length || frames[0].timestamp > start || end < start + 0.15)
+    if (
+      !frames.length ||
+      frames[0].timestamp > start ||
+      end < start + 0.15 ||
+      frames.some(
+        (frame, i) =>
+          i > 0 &&
+          Math.abs(
+            frame.timestamp -
+              frames[i - 1].timestamp -
+              frames[i - 1].pcm.length / 2 / (frames[i - 1].sampleRate || 48000),
+          ) > 0.05,
+      )
+    ) {
+      // 远跳后不能把两段不相邻的 PCM 接到同一变速时间线上。回跳未命中时
+      // 同样要换掉未来的缓存，否则新的较小时间戳永远无法入队。
+      if (this.alive(generation)) this.p.rawAudioCache = null;
       return openLocalAudioSamples(this.p, start, register);
+    }
     const owner = this,
       input = {
         closed: false,
@@ -176,6 +204,7 @@ class NativeAudioBridge {
         input.child = source;
         if (input.closed) source.dispose();
       });
+      if (owner.alive(generation)) owner.stats.reader = opened.reader;
       try {
         for await (const sample of opened.iterator) {
           if (input.closed) {
@@ -224,7 +253,8 @@ class NativeAudioBridge {
     this.iterator = opened.iterator;
     this.stats.reader = opened.reader;
     let outputFrames = 0,
-      origin = null;
+      origin = null,
+      tempo = null;
     for await (const sample of opened.iterator) {
       if (!this.alive(generation)) {
         sample.close();
@@ -262,18 +292,20 @@ class NativeAudioBridge {
             cache.frames.length &&
             cache.frames[0].timestamp +
               cache.frames[0].pcm.length / 2 / (cache.frames[0].sampleRate || 48000) <
-              this.video.currentTime - 20
+              (this.running ? this.video.currentTime : this.position) - 20
           )
             cache.frames.shift();
           while (cache.frames.length > 1200) cache.frames.shift();
         }
         if (this.rate !== 1) {
-          if (!this.tempo) {
-            this.tempo = new AudioTempo();
-            await this.tempo.init(sampleRate, this.rate);
+          if (!tempo) {
+            tempo = this.tempo = new AudioTempo();
+            await tempo.init(sampleRate, this.rate);
+            if (!this.alive(generation)) break;
             origin = timestamp;
           }
-          pcm = await this.tempo.process(pcm);
+          pcm = await tempo.process(pcm);
+          if (!this.alive(generation)) break;
           timestamp = origin + (outputFrames * this.rate) / sampleRate;
           outputFrames += pcm.length / 2;
         }
@@ -295,8 +327,7 @@ class NativeAudioBridge {
           while (
             this.alive(generation) &&
             timestamp + duration >
-              (this.running ? this.video.currentTime : this.position) +
-                (this.p.sharedDemux ? 2 : 20)
+              (this.running ? this.video.currentTime : this.position) + this.decodeAhead()
           ) {
             await new Promise((resolve) => setTimeout(resolve, 20));
           }
@@ -305,6 +336,47 @@ class NativeAudioBridge {
         sample.close();
       }
     }
+  }
+  decodeAhead() {
+    const owner = this.p.sharedDemux?.owner;
+    if (!owner?.budget) return this.p.sharedDemux ? 2 : 20;
+    // 同一个 MKV 的两轨要同时消费热缓存。封装器读到下一个关键帧时，
+    // 让 PCM 跟到同一位置。这里只提前解码，实际送声仍由 drain 限流。
+    const clock = this.running ? this.video.currentTime : this.position;
+    const head = owner.pumpState;
+    const lead =
+      head?.generation === owner.generation && Number.isFinite(head?.timestamp)
+        ? head.timestamp - clock
+        : 0;
+    return owner.budget.audioAhead(this.rate, lead);
+  }
+  recoverStarvedAudio(time) {
+    if (
+      !this.alive() ||
+      !this.p.sharedDemux?.owner ||
+      this.rate <= 1 ||
+      !this.clockReady ||
+      this.video.readyState < 3 ||
+      this.video.paused ||
+      this.video.seeking ||
+      this.stats.firstOutputMs === null ||
+      this.sources.size ||
+      this.queue.some((frame) => frame.timestamp + frame.duration > time) ||
+      this.video.duration - time < 2
+    ) {
+      this.emptySince = null;
+      return;
+    }
+    const now = performance.now();
+    this.emptySince ??= now;
+    if (now - this.emptySince < 600 || now - (this.lastRecovery ?? -Infinity) < 8000) return;
+    this.lastRecovery = now;
+    this.emptySince = null;
+    this.stats.recoveries = (this.stats.recoveries || 0) + 1;
+    this.suspend();
+    this.audioCursor = -Infinity;
+    this.prepare(time);
+    this.resume();
   }
   tick() {
     if (!this.alive()) return;
@@ -351,6 +423,7 @@ class NativeAudioBridge {
         }
       }
       this.drain();
+      this.recoverStarvedAudio(time);
     }
   }
   drain() {
@@ -372,7 +445,7 @@ class NativeAudioBridge {
   schedule(samples, timestamp, generation, sampleRate = 48000) {
     if (!samples.length || !this.running || !this.alive(generation)) return;
     const count = samples.length / 2;
-    const when = this.anchor + timestamp / this.rate;
+    const when = this.anchor + timestamp / this.rate + (this.p.audioDelay || 0);
     const skip = Math.max(
       0,
       Math.ceil((this.ctx.currentTime - when) * sampleRate),
@@ -409,6 +482,7 @@ class NativeAudioBridge {
     source.start(start, skip / sampleRate);
     this.stats.frames++;
     this.stats.samples += count - skip;
+    this.stats.scheduledSeconds += (count - skip) / sampleRate;
     this.stats.peak = Math.max(this.stats.peak, peak);
     if (this.stats.firstOutputMs === null) {
       this.stats.firstOutputMs = performance.now() - this.attachedAt;

@@ -10,19 +10,27 @@ class LocalAudioDecoderClient {
       const promise = this.pending.get(data.id);
       if (!promise) return;
       this.pending.delete(data.id);
+      clearTimeout(promise.timer);
       data.error ? promise.reject(Error(data.error)) : promise.resolve(data.frames || []);
     };
     this.worker.onerror = (e) => {
-      for (const p of this.pending.values()) p.reject(Error(e.message || '本地音频解码失败'));
-      this.pending.clear();
+      this.fail(Error(e.message || '本地音频解码失败'));
     };
   }
   call(data, transfer = []) {
     if (this.closed) return Promise.reject(Error('音频解码已关闭'));
     return new Promise((resolve, reject) => {
       const id = ++this.id;
-      this.pending.set(id, { resolve, reject });
-      this.worker.postMessage({ ...data, id }, transfer);
+      const timer = setTimeout(
+        () => this.fail(Error('本地音频解码超时')),
+        data.type === 'init' ? 10000 : 5000,
+      );
+      this.pending.set(id, { resolve, reject, timer });
+      try {
+        this.worker.postMessage({ ...data, id }, transfer);
+      } catch (error) {
+        this.fail(error);
+      }
     });
   }
   init(codec, config) {
@@ -34,12 +42,18 @@ class LocalAudioDecoderClient {
       packets.map((p) => p.data),
     );
   }
-  close() {
+  fail(error) {
     if (this.closed) return;
     this.closed = true;
     this.worker.terminate();
-    for (const p of this.pending.values()) p.reject(Error('音频解码已取消'));
+    for (const p of this.pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(error);
+    }
     this.pending.clear();
+  }
+  close() {
+    this.fail(Error('音频解码已取消'));
   }
 }
 class BundledAudioDecoder extends Mediabunny.CustomAudioDecoder {

@@ -46,7 +46,13 @@ applyPlaybackRate = async function (rate) {
   p.rateStatus = rate === 1 ? 'confirmed' : 'checking';
   updatePlayingInfo();
   if (rate === 1) return;
-  // Measure only uninterrupted playback, excluding buffering and seeks.
+  // Count stalls in elapsed time. A clock advancing alone cannot prove audio or video output.
+  const target = video,
+    element = $('#video');
+  const sampleQuality = () => element?.getVideoPlaybackQuality?.();
+  let firstQuality = sampleQuality(),
+    firstAudio = p.audioStats?.scheduledSeconds;
+  const stats = p.audioStats;
   let elapsed = 0,
     advanced = 0,
     lastWall = performance.now(),
@@ -54,21 +60,21 @@ applyPlaybackRate = async function (rate) {
     previousGood = false,
     attempts = 0;
   function sample() {
-    if (request !== speedRequest || state.play !== p) return;
-    let now = performance.now(),
+    if (request !== speedRequest || state.play !== p || video !== target || playbackRate !== rate)
+      return;
+    const now = performance.now(),
       time = video.currentTime,
       dt = (now - lastWall) / 1000,
       delta = time - lastTime;
-    let good =
-      !video.paused &&
-      !video.seeking &&
-      video.readyState >= 3 &&
-      dt < 1.5 &&
-      delta > 0 &&
-      delta < dt * 4;
+    const good =
+      !video.paused && !video.seeking && dt > 0 && dt < 1.5 && delta >= 0 && delta < dt * 4;
     if (good && previousGood) {
       elapsed += dt;
       advanced += delta;
+    } else {
+      elapsed = advanced = 0;
+      firstQuality = sampleQuality();
+      firstAudio = p.audioStats?.scheduledSeconds;
     }
     previousGood = good;
     lastWall = now;
@@ -77,12 +83,20 @@ applyPlaybackRate = async function (rate) {
     if (elapsed >= 5) {
       const measured = advanced / elapsed;
       log('speedMeasured', { requested: rate, measured, seconds: elapsed });
-      if (Math.abs(measured - rate) <= Math.max(0.12, rate * 0.12)) {
+      const quality = sampleQuality(),
+        frames = quality?.totalVideoFrames - firstQuality?.totalVideoFrames;
+      const dropped = quality?.droppedVideoFrames - firstQuality?.droppedVideoFrames;
+      const scheduled = p.audioStats?.scheduledSeconds - firstAudio;
+      const clockOk = Math.abs(measured - rate) <= Math.max(0.12, rate * 0.12);
+      const audioOk = p.localAudio && p.audioStats === stats && scheduled >= elapsed * 0.75;
+      const frameOk = frames > 0 && dropped < frames * 0.05;
+      p.rateEvidence = { requested: rate, measured, frames, dropped, scheduled };
+      if (clockOk && audioOk && frameOk) {
         p.rateStatus = 'confirmed';
         updatePlayingInfo();
         return;
       }
-      p.rateStatus = 'unverified';
+      p.rateStatus = clockOk && !p.localAudio ? 'clock-only' : 'unverified';
       return;
     }
     if (attempts >= 45) {
@@ -96,7 +110,11 @@ applyPlaybackRate = async function (rate) {
 speedPanel = function () {
   panel(
     '播放速度',
-    '<div class="panelSection"><p class="panelHint muted">选择播放倍速（支持 HDR 原画同步）</p>' +
+    '<div class="panelSection"><p class="panelHint muted">' +
+      (typeof directNeedsOriginalSpeed === 'function' && directNeedsOriginalSpeed(state.play)
+        ? '此片倍速使用 MSE 硬解。若频繁缓冲，可降低倍速或恢复 1×。'
+        : '实际倍速和声音取决于片源与电视支持。') +
+      '</p>' +
       [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
         .map(
           (s) =>
@@ -115,16 +133,22 @@ speedPanel = function () {
   dialog.querySelectorAll('[data-speed]').forEach(
     (b) =>
       (b.onclick = async () => {
+        const p = state.play,
+          request = speedRequest + 1;
         b.disabled = true;
         clearTimeout(panelTimer);
         try {
           await applyPlaybackRate(Number(b.dataset.speed));
+          if (state.play !== p || request !== speedRequest) return;
           localStorage.setItem('fntv.speed', playbackRate);
-          closePanel();
+          if (b.isConnected && !dialog.hidden) closePanel();
         } catch (e) {
+          if (state.play !== p || request !== speedRequest || !b.isConnected || dialog.hidden)
+            return;
           fail(e);
-          b.disabled = false;
           panelActivity();
+        } finally {
+          b.disabled = false;
         }
       }),
   );

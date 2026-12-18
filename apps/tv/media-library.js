@@ -102,7 +102,7 @@ function wireHistoryCards(items, root = document) {
             ts = resume.ts;
           }
           if (!guid) guid = item.guid;
-          await play(guid, ts);
+          await play(guid, Number(ts) > 0 ? ts : undefined);
         } catch (error) {
           fail(error);
         }

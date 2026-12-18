@@ -14,7 +14,13 @@ async function applyPlaybackRate(rate) {
   const p = state.play,
     target = video;
   if (!p || !Number.isFinite(rate) || rate < 0.5 || rate > 2) return;
-  if (p.nativeRate?.mediaId === target.mediaId && p.nativeRate.rate === rate) return;
+  if (
+    target.mediaId &&
+    p.nativeRate?.mediaId === target.mediaId &&
+    p.nativeRate.rate === rate &&
+    target.playbackRate === rate
+  )
+    return;
   if (p.rateApplying?.rate === rate && p.rateApplying.target === target)
     return p.rateApplying.promise;
   const serial = (p.rateSerial = (p.rateSerial || 0) + 1);
@@ -46,7 +52,13 @@ async function applyPlaybackRate(rate) {
         done({ returnValue: false, errorText: error.message });
       }
     });
-    if (state.play !== p || video !== target || p.rateSerial !== serial) return;
+    if (
+      state.play !== p ||
+      video !== target ||
+      p.rateSerial !== serial ||
+      target.mediaId !== mediaId
+    )
+      return;
     log('nativeRate', { rate, audioOutput: true, returnValue: result.returnValue });
     if (!result.returnValue) {
       if (target.playbackRate !== 1) target.playbackRate = 1;
@@ -156,7 +168,8 @@ hud = function () {
 };
 function panelActivity() {
   clearTimeout(panelTimer);
-  if (!dialog.hidden) panelTimer = setTimeout(closePanel, 5000);
+  if (!dialog.hidden)
+    panelTimer = setTimeout(closePanel, typeof viewingPrefs === 'object' ? 30000 : 5000);
 }
 function seekBy(delta) {
   const duration = video.duration;
@@ -250,7 +263,7 @@ function closePanel() {
   if (!$('#player').hidden) {
     hud();
     focusNoScroll(panelOpener?.isConnected && !panelOpener.disabled ? panelOpener : $('#pause'));
-  }
+  } else if (panelOpener?.isConnected && !panelOpener.disabled) focusNoScroll(panelOpener);
   panelOpener = null;
 }
 function focusPanelSelection() {
@@ -290,31 +303,99 @@ function panel(title, html, footer = true) {
   focusPanelSelection();
   panelActivity();
 }
+function serviceResponseError(response) {
+  const error = Error(response.errorText || '本地播放服务不可用');
+  if (response.errorCode) error.code = response.errorCode;
+  return error;
+}
 function serviceCall(method, parameters = {}, subscribe = false) {
   return new Promise((resolve, reject) => {
-    let settled = false;
-    let call = webOS.service.request('luna://org.fntv.webos.service', {
-      method,
-      parameters,
-      subscribe,
-      onSuccess: (r) => {
-        if (!settled) {
-          settled = true;
-          resolve(r);
-        }
+    let settled = false,
+      call = null;
+    const timer = setTimeout(
+      () => {
+        if (settled) return;
+        settled = true;
+        call?.cancel();
+        reject(Error('本地播放服务响应超时，请重试'));
       },
-      onFailure: (r) => reject(Error(r.errorText || '本地播放服务不可用')),
-    });
-    if (subscribe) relaySubscription = call;
+      ['prepareConnection', 'inspectCertificate'].includes(method) ? 20000 : 8000,
+    );
+    try {
+      call = webOS.service.request('luna://org.fntv.webos.service', {
+        method,
+        parameters,
+        subscribe,
+        onSuccess: (r) => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            if (r.returnValue === false) reject(serviceResponseError(r));
+            else {
+              if (subscribe && method === 'prepareConnection')
+                r.cancelSubscription = () => call?.cancel();
+              resolve(r);
+            }
+          }
+        },
+        onFailure: (r) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          reject(serviceResponseError(r));
+        },
+      });
+    } catch (error) {
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    }
+    if (subscribe && method !== 'prepareConnection') relaySubscription = call;
   });
 }
+let relayIdentity = '',
+  relayPending = null;
 async function configureRelay() {
+  const base = state.base,
+    token = state.token;
+  const identity = base + '\n' + token;
+  if (relayIdentity === identity) {
+    if (relayPending) return relayPending;
+    if (relaySubscription && relayConfig) return relayConfig;
+  }
   if (relaySubscription) {
     relaySubscription.cancel();
     relaySubscription = null;
   }
-  relayConfig = await serviceCall('configure', { base: state.base, token: state.token }, true);
-  return relayConfig;
+  relayIdentity = identity;
+  relayConfig = null;
+  const pending = (async () => {
+    const session =
+      typeof needsNasSession === 'function' && needsNasSession(base)
+        ? await getNasSession(base)
+        : null;
+    if (relayIdentity !== identity) throw Error('连接已切换');
+    return serviceCall(
+      'configure',
+      { base, token, ...(session ? { session: session.session } : {}) },
+      true,
+    );
+  })();
+  relayPending = pending;
+  try {
+    const result = await pending;
+    if (relayIdentity !== identity || relayPending !== pending) throw Error('连接已切换');
+    relayConfig = result;
+    return result;
+  } catch (error) {
+    if (relayPending === pending) {
+      relaySubscription?.cancel();
+      relaySubscription = null;
+    }
+    throw error;
+  } finally {
+    if (relayPending === pending) relayPending = null;
+  }
 }
 function mediaUrl(path) {
   return (
@@ -325,7 +406,82 @@ function mediaUrl(path) {
     encodeURIComponent(relayConfig.key)
   );
 }
+let resumeChoice = null;
+function dismissResumeChoice(restore = true) {
+  const choice = resumeChoice;
+  if (!choice) return;
+  resumeChoice = null;
+  clearInterval(choice.timer);
+  clearTimeout(choice.expiry);
+  const focused = choice.box.contains(document.activeElement);
+  choice.box.remove();
+  if (restore && focused && dialog.hidden && state.play === choice.play && !$('#player').hidden)
+    $('#pause').focus({ preventScroll: true });
+}
+function offerResume(p, position) {
+  dismissResumeChoice(false);
+  const duration = Number(p.v.duration || p.info.item.duration);
+  if (
+    !Number.isFinite(position) ||
+    position <= 0 ||
+    (duration > 0 && position >= duration) ||
+    state.play !== p ||
+    $('#player').hidden
+  )
+    return;
+  const box = document.createElement('section');
+  box.className = 'resumeChoice';
+  box.setAttribute('role', 'group');
+  box.setAttribute('aria-label', '选择播放起点');
+  box.innerHTML =
+    '<span>上次看到 <b></b></span><button class="primary">继续播放 <small>5 秒</small></button><button>从头播放</button>';
+  box.querySelector('b').textContent = clock(position);
+  const [keep, restart] = box.querySelectorAll('button');
+  const choice = (resumeChoice = { play: p, box, keep, restart });
+  keep.onclick = () => dismissResumeChoice();
+  restart.onclick = async () => {
+    if (resumeChoice !== choice || state.play !== p) return;
+    dismissResumeChoice();
+    cancelSeekPreview();
+    p.start = 0;
+    p.introHandled = true;
+    p.explicitRestart = true;
+    const target = video;
+    try {
+      if (typeof target.seekTo === 'function') await target.seekTo(0);
+      else target.currentTime = 0;
+      if (state.play === p && target === video) hud();
+    } catch (error) {
+      if (state.play === p && target === video) fail(error);
+    }
+  };
+  const opened = performance.now();
+  const tick = () => {
+    if (resumeChoice !== choice) return;
+    if (state.play !== p || p.failed || $('#player').hidden || !dialog.hidden || state.seekPreview)
+      return dismissResumeChoice(false);
+    if (!box.isConnected) {
+      if (performance.now() - opened > 30000) return dismissResumeChoice(false);
+      if (!p.loaded || video.seeking || video.paused || video.readyState < 3) return;
+      $('#player').appendChild(box);
+      keep.focus({ preventScroll: true });
+      choice.until = performance.now() + 5000;
+      choice.expiry = setTimeout(() => {
+        if (resumeChoice === choice) dismissResumeChoice();
+      }, 5000);
+    }
+    const left = Math.ceil((choice.until - performance.now()) / 1000);
+    if (left <= 0) return dismissResumeChoice();
+    if (left !== choice.left) {
+      choice.left = left;
+      keep.querySelector('small').textContent = left + ' 秒';
+    }
+  };
+  choice.timer = setInterval(tick, 100);
+  tick();
+}
 function cleanupVideo() {
+  dismissResumeChoice(false);
   cancelSeekPreview();
   clearTimeout(loadTimer);
   clearTimeout(state.hudTimer);
@@ -369,6 +525,15 @@ async function loadPlayback(resume) {
   if (generation !== state.generation) return;
   if (typeof attachLocalAudio === 'function') attachLocalAudio(p, resume);
   const src = document.createElement('source');
+  // With a <source> child, an unsupported URI can fail on the child alone.
+  src.addEventListener(
+    'error',
+    () => {
+      if (src.parentNode === video && state.play === p && state.generation === generation)
+        retryNativeSource(p, resume);
+    },
+    { once: true },
+  );
   src.src = mediaUrl(path);
   src.type =
     mime +
@@ -408,6 +573,7 @@ async function loadPlayback(resume) {
   $('#playerMessage').textContent = '正在缓冲…';
   loadTimer = setTimeout(() => {
     if (state.play && !state.play.loaded) {
+      if (state.play === p && retryNativeSource(p, resume)) return;
       state.play.failed = true;
       $('#playerMessage').textContent = '加载超时，请检查网络后重试。';
       hud();
@@ -416,7 +582,8 @@ async function loadPlayback(resume) {
   video.play().catch((e) => {
     if (e.name !== 'AbortError') fail(e);
   });
-  if (p.subtitleGuid && p.subtitleGuid !== '_no_display_') await loadSubtitle(p.subtitleGuid, true);
+  if (p.subtitleGuid && p.subtitleGuid !== '_no_display_')
+    loadSubtitle(p.subtitleGuid, true).catch(fail);
   log('nativeLoad', {
     mode: p.mode,
     transport: p.transport,
@@ -424,30 +591,85 @@ async function loadPlayback(resume) {
     audioCodec: needsRemux ? 'aac' : a?.codec_name,
   });
 }
-play = async function (guid, start) {
+// A single details page may have a stream request in flight when the user
+// presses Play. Reuse it once, never across pages, accounts or later replays.
+let detailStreams = null;
+function requestStreams(guid, preview = false) {
+  const { base, token } = state;
+  const host = $('#children');
+  const current = detailStreams;
+  if (
+    current &&
+    current.host === host &&
+    host?.isConnected &&
+    current.guid === guid &&
+    current.base === base &&
+    current.token === token &&
+    performance.now() - current.at < 30000
+  ) {
+    if (!preview) detailStreams = null;
+    return current.promise;
+  }
+  detailStreams = null;
+  const promise = api('stream/list/' + encodeURIComponent(guid));
+  if (preview && host) {
+    const entry = { guid, host, base, token, at: performance.now(), promise };
+    detailStreams = entry;
+    promise.catch(() => {
+      if (detailStreams === entry) detailStreams = null;
+    });
+  }
+  return promise;
+}
+play = async function (guid, start, explicitRestart = false, selection = null) {
   cancelImages();
+  const generation = ++state.generation;
+  const requestedAt = performance.now();
   try {
-    if (state.play) await saveProgress();
+    if (state.play) saveProgress();
     cleanupVideo();
-    const generation = ++state.generation;
+    // Overlap the local service handshake with NAS metadata. The decoder
+    // awaits configureRelay again, reusing the pending subscription.
+    configureRelay().catch(() => {});
     const [info, streams] = await Promise.all([
       api('play/info', {
         item_guid: guid,
-        media_guid: '',
-        video_guid: '',
-        audio_guid: '',
+        media_guid: selection?.mediaGuid || '',
+        video_guid: selection?.videoGuid || '',
+        audio_guid: selection?.audioGuid || '',
         subtitle_guid: '',
       }),
-      api('stream/list/' + guid),
+      requestStreams(guid),
     ]);
     if (generation !== state.generation) return;
-    let v =
-      streams.video_streams.find((x) => x.guid === info.video_guid) || streams.video_streams[0];
+    const v = selection
+      ? streams.video_streams.find(
+          (x) => x.guid === selection.videoGuid && x.media_guid === selection.mediaGuid,
+        )
+      : streams.video_streams.find((x) => x.guid === info.video_guid) || streams.video_streams[0];
+    if (selection && !v) throw Error('选择的片源已变化，请重新选择版本');
     if (!v) throw Error('此项目没有可播放的视频');
+    if (
+      selection?.audioGuid &&
+      !streams.audio_streams.some(
+        (a) => a.guid === selection.audioGuid && a.media_guid === v.media_guid,
+      )
+    )
+      throw Error('所选音轨已变化，请重新选择');
+    if (
+      selection?.subtitleGuid &&
+      selection.subtitleGuid !== '_no_display_' &&
+      !streams.subtitle_streams.some(
+        (s) => s.guid === selection.subtitleGuid && subtitleBelongsToMedia(s, { v }),
+      )
+    )
+      throw Error('所选字幕已变化，请重新选择');
     let audio =
       streams.audio_streams.find(
         (x) => x.guid === info.audio_guid && x.media_guid === v.media_guid,
       ) || streams.audio_streams.find((x) => x.media_guid === v.media_guid);
+    const position = Number(start ?? info.ts ?? 0),
+      duration = Number(v.duration || info.item.duration);
     state.play = {
       info,
       streams,
@@ -456,8 +678,22 @@ play = async function (guid, start) {
       audioGuid: audio?.guid || '',
       subtitleGuid: info.subtitle_guid || '_no_display_',
       file: streams.files.find((x) => x.guid === v.media_guid),
-      start: start ?? info.ts ?? 0,
+      start:
+        Number.isFinite(position) && position > 0 && !(duration > 0 && position >= duration)
+          ? position
+          : 0,
+      requestedAt,
     };
+    if (typeof prepareViewing === 'function') prepareViewing(state.play);
+    if (selection?.audioGuid) state.play.audioGuid = selection.audioGuid;
+    if (selection?.subtitleGuid) {
+      state.play.subtitleGuid = selection.subtitleGuid;
+      state.play.initialSubtitle = selection.subtitleGuid;
+    }
+    if (explicitRestart && start === 0) {
+      state.play.introHandled = true;
+      state.play.explicitRestart = true;
+    }
     $('#shell').hidden = true;
     $('#player').hidden = false;
     $('#playingTitle').textContent = [
@@ -467,13 +703,18 @@ play = async function (guid, start) {
     ]
       .filter(Boolean)
       .join(' · ');
-    renderPlayerTime(start ?? info.ts ?? 0, Number(info.item.duration || 0));
+    const p = state.play,
+      resume = p.start;
+    renderPlayerTime(resume, Number(info.item.duration || 0));
     closePanel();
     hud();
     updateEpisodeControls();
-    await loadPlayback(start ?? info.ts ?? 0);
+    await loadPlayback(resume);
+    if (state.play !== p || !dialog.hidden || $('#player').hidden) return;
     $('#pause').focus();
+    offerResume(p, resume);
   } catch (e) {
+    if (generation !== state.generation) return;
     fail(e);
     $('#playerMessage').textContent = e.message;
     hud();
@@ -484,8 +725,10 @@ saveProgress = async function () {
   if (!p || !p.loaded || p.failed || !Number.isFinite(video.duration) || video.currentTime < 1)
     return;
   rememberPlayback(p);
-  try {
-    await api('play/record', {
+  p.progressQueued = {
+    base: state.base,
+    token: state.token,
+    record: {
       item_guid: p.info.guid,
       media_guid: p.v.media_guid,
       video_guid: p.v.guid,
@@ -495,15 +738,34 @@ saveProgress = async function () {
       resolution: p.v.resolution_type,
       bitrate: p.v.bps,
       play_link: p.playLink,
-      watched: video.ended ? 1 : 0,
-    });
-  } catch (e) {
-    log('progressError', e.message);
+      watched: video.ended || p.completed ? 1 : 0,
+    },
+  };
+  if (p.progressTask) return p.progressTask;
+  p.progressTask = (async () => {
+    while (p.progressQueued) {
+      const queued = p.progressQueued;
+      p.progressQueued = null;
+      try {
+        await api('play/record', queued.record, undefined, {
+          base: queued.base,
+          token: queued.token,
+          timeout: 5000,
+        });
+      } catch (e) {
+        log('progressError', e.message);
+      }
+    }
+  })();
+  try {
+    await p.progressTask;
+  } finally {
+    p.progressTask = null;
   }
 };
 stop = async function () {
   const stoppedAt = video.currentTime;
-  await saveProgress();
+  saveProgress();
   state.generation++;
   cleanupVideo();
   playerNavigator?.dispose();
@@ -608,19 +870,25 @@ function parseSubtitles(text) {
         text: lines
           .slice(at + 1)
           .join('\n')
-          .replace(/<[^>]*>/g, ''),
+          .replace(/<[^>]*>/g, '')
+          .replace(/\n+$/g, ''),
       });
     }
   }
   return cues
-    .filter((x) => Number.isFinite(x.start) && Number.isFinite(x.end))
+    .filter(
+      (x) => Number.isFinite(x.start) && Number.isFinite(x.end) && x.start >= 0 && x.end > x.start,
+    )
     .sort((a, b) => a.start - b.start);
 }
 let lastSubtitleText = null,
   lastSubtitleSize = 0,
   lastSubtitleCueIdx = 0,
-  lastSubtitleCuesRef = null;
+  lastSubtitleCuesRef = null,
+  subtitleEndIndex = [];
 function renderSubtitles() {
+  if (typeof renderAssSubtitles === 'function') renderAssSubtitles();
+  if (typeof renderBitmapSubtitles === 'function') renderBitmapSubtitles();
   const el = $('#subtitles');
   if (!el) return;
   let text = '';
@@ -628,11 +896,18 @@ function renderSubtitles() {
     if (lastSubtitleCuesRef !== subtitleCues) {
       lastSubtitleCuesRef = subtitleCues;
       lastSubtitleCueIdx = 0;
+      let end = -Infinity;
+      subtitleEndIndex = subtitleCues.map((cue) => (end = Math.max(end, cue.end)));
     }
     const t = video.currentTime - subtitleOffset;
-    let i = Math.min(lastSubtitleCueIdx, subtitleCues.length - 1);
-    while (i > 0 && subtitleCues[i].start > t) i--;
-    while (i < subtitleCues.length && subtitleCues[i].end <= t) i++;
+    let low = 0,
+      high = subtitleCues.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (subtitleEndIndex[mid] <= t) low = mid + 1;
+      else high = mid;
+    }
+    const i = low;
     lastSubtitleCueIdx = i;
     const active = [];
     for (let j = i; j < subtitleCues.length && subtitleCues[j].start <= t; j++) {
@@ -708,9 +983,7 @@ function audioPanel() {
 }
 function subtitlePanel() {
   const p = state.play;
-  let list = p.streams.subtitle_streams.filter(
-    (s) => s.media_guid === p.v.media_guid || s.is_external,
-  );
+  let list = p.streams.subtitle_streams.filter((s) => subtitleBelongsToMedia(s, p));
   panel(
     '字幕',
     '<div class="panelSection"><p class="panelSectionTitle muted">字幕轨道</p><button class="choice" data-sub="_no_display_" role="radio" aria-checked="' +
@@ -722,11 +995,14 @@ function subtitlePanel() {
         .map(
           (s) =>
             '<button class="choice" data-sub="' +
-            s.guid +
+            esc(s.guid) +
             '" role="radio" aria-checked="' +
             (s.guid === p.subtitleGuid) +
             '" ' +
-            (s.is_bitmap ? 'disabled' : '') +
+            (s.is_bitmap &&
+            !(typeof supportsSubtitleTrack === 'function' && supportsSubtitleTrack(s))
+              ? 'disabled'
+              : '') +
             '>' +
             (s.guid === p.subtitleGuid ? '✓ ' : '') +
             esc(
@@ -734,8 +1010,16 @@ function subtitlePanel() {
                 s.title,
                 s.language,
                 s.format,
-                s.is_external ? '外挂' : '内嵌',
-                s.is_bitmap ? '图形字幕' : '',
+                s.is_external
+                  ? subtitleMatchesMedia(s, p)
+                    ? '外挂'
+                    : '其他版本外挂 · 请核对时间轴'
+                  : '内嵌',
+                s.is_bitmap
+                  ? typeof isPgsSubtitle === 'function' && isPgsSubtitle(s)
+                    ? 'PGS 图形字幕'
+                    : '暂不支持的图形字幕'
+                  : '',
               ]
                 .filter(Boolean)
                 .join(' · '),
@@ -743,7 +1027,7 @@ function subtitlePanel() {
             '</button>',
         )
         .join('') +
-      '</div><div class="panelSection"><p class="panelSectionTitle muted">字号调节</p><div class="row"><button id="subSmall">字幕缩小</button><button id="subLarge">字幕放大</button><span id="subSizeValue" class="muted">' +
+      '</div><p class="help">PGS 图形字幕保留原片位置和颜色；字号与文字外观设置仅用于文本字幕。</p><div class="panelSection"><p class="panelSectionTitle muted">字号调节</p><div class="row"><button id="subSmall">字幕缩小</button><button id="subLarge">字幕放大</button><span id="subSizeValue" class="muted">' +
       subtitleSize +
       ' px</span></div></div><div class="panelSection"><p class="panelSectionTitle muted">时间轴微调</p><div class="row"><button id="subEarlier">提前 0.5 秒</button><button id="subLater">延后 0.5 秒</button><span id="subOffset" class="muted">偏移 ' +
       subtitleOffset +
@@ -953,6 +1237,8 @@ function controlIcon(name) {
     subtitle:
       '<path fill-rule="evenodd" d="M4 5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H4zm2 8.5h4v2H6v-2zm6 0h6v2h-6v-2zm-6-4h8v2H6v-2zm10 0h2v2h-2v-2z"/>',
     mode: '<path fill-rule="evenodd" d="M9 2h2v3h2V2h2v3h1a3 3 0 0 1 3 3v1h3v2h-3v2h3v2h-3v1a3 3 0 0 1-3 3h-1v3h-2v-3h-2v3H9v-3H8a3 3 0 0 1-3-3v-1H2v-2h3v-2H2V9h3V8a3 3 0 0 1 3-3h1V2zm-1 6v8h8V8H8zm2 2h4v4h-4v-4z"/>',
+    settings:
+      '<path d="M3 6h7m4 0h7M3 12h3m4 0h11M3 18h11m4 0h3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="18" r="2"/>',
     seek: '<path fill-rule="evenodd" d="M12 3a9 9 0 1 0 8.5 11.9 1 1 0 1 0-1.9-.6A7 7 0 1 1 12 5c2.2 0 4.2 1 5.5 2.6L15 10h6V4l-2.1 2.1A9 9 0 0 0 12 3zm-.8 4.5a1 1 0 0 1 1 1v3.7l2.8 1.6a1 1 0 1 1-1 1.7l-3.3-1.9a1 1 0 0 1-.5-.9V8.5a1 1 0 0 1 1-1z"/>',
     stop: '<path d="M5 3h9a2 2 0 0 1 2 2v3h-2V5H5v14h9v-3h2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm11.6 5.4l4.4 3.6-4.4 3.6V13H9v-2h7.6V8.4z"/>',
   };
@@ -1017,7 +1303,22 @@ video.addEventListener('loadedmetadata', () => {
   }
   video.playbackRate = playbackRate;
 });
+function retryNativeSource(p, resume) {
+  if (
+    !p ||
+    p.engineDecision?.reason !== 'native-mp4' ||
+    p.directFailed ||
+    p.mseFailed ||
+    p.disableHardwareRate
+  )
+    return false;
+  p.directFailed = true;
+  const position = p.loaded && video.currentTime > 0 ? video.currentTime : resume;
+  loadPlayback(position).catch(fail);
+  return true;
+}
 video.addEventListener('error', () => {
+  if (retryNativeSource(state.play, state.play?.start || 0)) return;
   if (state.play) state.play.failed = true;
 });
 video.addEventListener('timeupdate', () => {
@@ -1045,19 +1346,25 @@ function moveFocus(root, k) {
     }
   }
   if (root === dialog && !dialog.classList.contains('dialogTheater') && (k === 38 || k === 40)) {
-    const items = [
-      ...dialog.querySelectorAll(
-        'button:not(:disabled),input:not(:disabled),select:not(:disabled)',
-      ),
-    ];
-    const idx = items.indexOf(active);
-    if (idx >= 0) {
-      const target = items[idx + (k === 40 ? 1 : -1)];
-      if (target) {
-        focusNoScroll(target);
-        if (items.length > 8) scrollPanelTarget(target);
+    const inMultiCol = !!active?.closest?.(
+      '.panelActionGrid, .viewingFieldGrid, .row, .panelFooter',
+    );
+    const activeWidth = active?.getBoundingClientRect?.().width || 0;
+    if (!inMultiCol || activeWidth === 0) {
+      const items = [
+        ...dialog.querySelectorAll(
+          'button:not(:disabled),input:not(:disabled),select:not(:disabled)',
+        ),
+      ];
+      const idx = items.indexOf(active);
+      if (idx >= 0) {
+        const target = items[idx + (k === 40 ? 1 : -1)];
+        if (target) {
+          focusNoScroll(target);
+          if (items.length > 8) scrollPanelTarget(target);
+        }
+        return;
       }
-      return;
     }
   }
   if (
@@ -1133,6 +1440,17 @@ window.addEventListener(
       handled = [13, 27, 32, 37, 38, 39, 40, 19, 412, 413, 415, 417, 461].includes(k);
     if (!handled) return;
     e.stopImmediatePropagation();
+    if (resumeChoice?.box.isConnected && dialog.hidden) {
+      const { keep, restart } = resumeChoice;
+      if ([37, 39, 13, 27, 461].includes(k)) {
+        e.preventDefault();
+        if (k === 37 || k === 39) (k === 37 ? keep : restart).focus({ preventScroll: true });
+        else if (k === 13) (document.activeElement === restart ? restart : keep).click();
+        else dismissResumeChoice();
+        return;
+      }
+      dismissResumeChoice();
+    }
     if (state.seekPreview && [13, 32, 415].includes(k)) {
       e.preventDefault();
       commitSeekPreview();
@@ -1142,11 +1460,25 @@ window.addEventListener(
       panelActivity();
       if (k === 27 || k === 461) {
         e.preventDefault();
-        closePanel();
+        const backButton = dialog.querySelector('[data-return-to-options]');
+        if (backButton) backButton.click();
+        else closePanel();
         return;
       }
       if ([37, 38, 39, 40].includes(k)) {
+        const scrollRegion = dialog.querySelector('[data-remote-scroll]');
+        if (
+          [38, 40].includes(k) &&
+          scrollRegion &&
+          scrollRegion.scrollHeight > scrollRegion.clientHeight
+        ) {
+          e.preventDefault();
+          scrollRegion.scrollTop +=
+            (k === 40 ? 1 : -1) * Math.max(100, scrollRegion.clientHeight * 0.65);
+          return;
+        }
         if (document.activeElement.tagName === 'INPUT' && [37, 39].includes(k)) return;
+        if (document.activeElement.tagName === 'SELECT' && [38, 40].includes(k)) return;
         e.preventDefault();
         moveFocus(dialog, k);
       } else if (k === 13 && !['INPUT', 'SELECT'].includes(document.activeElement.tagName)) {
@@ -1172,7 +1504,8 @@ window.addEventListener(
       return;
     }
     if ([412, 417].includes(k) || (hidden && [37, 39].includes(k))) {
-      seekBy([39, 417].includes(k) ? 15 : -15);
+      const step = typeof viewingPrefs === 'object' ? Number(viewingPrefs.seekStep) || 15 : 15;
+      seekBy([39, 417].includes(k) ? step : -step);
       return;
     }
     if (k === 413) {

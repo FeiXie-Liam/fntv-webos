@@ -76,6 +76,7 @@ function harness({ delayed = false, sampleRate = 48000 } = {}) {
     },
   });
   const evaluate = (source) => new Script(source).runInContext(context);
+  evaluate(readFileSync(at('apps/tv/playback-policy.js'), 'utf8'));
   evaluate(readFileSync(at('apps/tv/native-audio-engine.js'), 'utf8'));
   const bridge = evaluate('new NativeAudioBridge(state.play, 100)');
   return {
@@ -84,6 +85,7 @@ function harness({ delayed = false, sampleRate = 48000 } = {}) {
     nativeVideo,
     inputs,
     pending,
+    evaluate,
     advanceWall(ms) {
       wallTime += ms;
     },
@@ -92,6 +94,171 @@ function harness({ delayed = false, sampleRate = 48000 } = {}) {
     },
   };
 }
+
+test('高码率倍速音频预解码跟随当前视频读取进度且限制在五秒', async () => {
+  const h = harness();
+  try {
+    await nextTurn();
+    const head = { generation: 2, timestamp: 103 };
+    h.p.sharedDemux = {
+      owner: {
+        generation: 2,
+        budget: h.evaluate('new PlaybackBudget({sequential:true},{})'),
+        pumpState: head,
+      },
+    };
+    assert.equal(h.bridge.decodeAhead(), 2);
+    h.bridge.rate = 2;
+    assert.equal(h.bridge.decodeAhead(), 3.75);
+    head.timestamp = 300;
+    assert.equal(h.bridge.decodeAhead(), 5);
+    head.generation = 1;
+    assert.equal(h.bridge.decodeAhead(), 2);
+  } finally {
+    h.bridge.dispose();
+  }
+});
+
+test('持续失声限频恢复，排程中和暂停时不会重启解码', async () => {
+  const h = harness();
+  try {
+    await nextTurn();
+    const b = h.bridge;
+    h.p.sharedDemux = { owner: { sequentialRead: true } };
+    h.nativeVideo.readyState = 4;
+    h.nativeVideo.duration = 500;
+    b.stats.firstOutputMs = 100;
+    b.queue = [];
+    b.rate = 2;
+    let restored = 0;
+    b.prepare = (time) => {
+      assert.equal(time, 100);
+      restored++;
+    };
+    b.clockReady = true;
+    const check = () => {
+      b.recoverStarvedAudio(100);
+      h.advanceWall(700);
+      b.recoverStarvedAudio(100);
+    };
+    check();
+    assert.equal(restored, 0);
+    h.nativeVideo.paused = false;
+    b.sources.add({});
+    check();
+    assert.equal(restored, 0);
+    b.sources.clear();
+    check();
+    assert.equal(restored, 1);
+    b.clockReady = true;
+    check();
+    assert.equal(restored, 1);
+    assert.equal(b.stats.recoveries, 1);
+  } finally {
+    h.bridge.dispose();
+  }
+});
+
+test('前跳再回跳时 PCM 缓存只包含目标附近连续数据，不拼接旧位置的声音', async () => {
+  const h = harness();
+  try {
+    await nextTurn();
+    const frames = h.p.rawAudioCache.frames;
+    frames.push({ ...frames.at(-1), timestamp: 110 });
+    h.bridge.prepare(100);
+    await nextTurn();
+    assert.equal(h.opens, 2);
+    assert.ok(h.bridge.queue.every((frame) => frame.timestamp < 101));
+    h.bridge.prepare(12);
+    await nextTurn();
+    assert.equal(h.opens, 3);
+    assert.ok(h.p.rawAudioCache.frames.length > 0);
+    assert.ok(h.p.rawAudioCache.frames.every((frame) => frame.timestamp < 13));
+  } finally {
+    h.bridge.dispose();
+  }
+});
+
+test('另一个倍速请求改变全局值后，已有音频任务重读仍保持自己的时间比例', async () => {
+  const h = harness();
+  try {
+    await nextTurn();
+    h.evaluate('playbackRate=2');
+    h.bridge.prepare(200);
+    await nextTurn();
+    assert.equal(h.bridge.rate, 1);
+    assert.equal(h.bridge.queue[0].timestamp, 199.95);
+    assert.equal(h.bridge.stats.errors, 0);
+  } finally {
+    h.bridge.dispose();
+  }
+});
+
+test('跳转期间迟到的变速器初始化不能把旧位置音频送入新 Worker', async () => {
+  const h = harness();
+  try {
+    await nextTurn();
+    h.evaluate(`var tempos=[];class AudioTempo {
+      constructor(){this.calls=0;tempos.push(this)}
+      init(){return new Promise(resolve=>{this.ready=resolve})}
+      process(pcm){this.calls++;return Promise.resolve(pcm)}
+      dispose(){this.disposed=true}
+    };playbackRate=1.5;`);
+    h.bridge.restart();
+    await nextTurn();
+    const old = h.evaluate('tempos[0]');
+    h.nativeVideo.currentTime = 200;
+    h.evaluate('playbackRate=2');
+    h.bridge.restart();
+    await nextTurn();
+    const current = h.evaluate('tempos[1]');
+    assert.equal(old.disposed, true);
+    old.ready();
+    await nextTurn();
+    assert.equal(old.calls, 0);
+    assert.equal(current.calls, 0, '旧初始化返回不能调用新 Worker');
+    current.ready();
+    await nextTurn();
+    assert.ok(current.calls > 0);
+    assert.equal(h.bridge.queue[0].timestamp, 199.95);
+    assert.equal(h.bridge.stats.errors, 0);
+  } finally {
+    h.bridge.dispose();
+  }
+});
+
+test('音频同步微调只改变排程时间，不改变视频与解码缓存；提前时裁去过期样本', async () => {
+  const h = harness();
+  try {
+    await nextTurn();
+    Object.assign(h.nativeVideo, { paused: false, readyState: 4 });
+    h.bridge.resume();
+    h.nativeVideo.currentTime = 100.01;
+    h.bridge.tick();
+    const opens = h.opens;
+    h.bridge.setDelay(0.2);
+    h.nativeVideo.currentTime = 100.02;
+    h.bridge.tick();
+    assert.equal(h.p.audioDelay, 0.2);
+    assert.ok(
+      [...h.bridge.sources].some(
+        (source) => source.fntvTiming.start > h.bridge.ctx.currentTime + 0.1,
+      ),
+    );
+    assert.equal(h.nativeVideo.currentTime, 100.02);
+    assert.equal(h.opens, opens);
+    h.bridge.setDelay(-0.1);
+    h.nativeVideo.currentTime = 100.03;
+    h.bridge.tick();
+    assert.ok(
+      [...h.bridge.sources].every((source) => source.fntvTiming.start >= h.bridge.ctx.currentTime),
+    );
+    h.bridge.setDelay(10);
+    assert.equal(h.p.audioDelay, -0.1);
+  } finally {
+    h.bridge.dispose();
+  }
+});
 
 test('视频未就绪时已准备 PCM；播放、暂停、缓冲和初始 seeking 不重新打开音频', async () => {
   const h = harness();

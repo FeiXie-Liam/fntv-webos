@@ -37,6 +37,53 @@ test('反复 playing 事件只发送一次同一原生倍速，不形成缓冲�
   }
 });
 
+test('尚无 mediaId 的原生直放允许切速，媒体就绪后补发带声音的倍速', async () => {
+  const h = ui();
+  try {
+    h.evaluate('state.play={v:{},nativeRate:null}');
+    const target = h.w.document.querySelector('#video'),
+      calls = [];
+    h.w.webOS.service.request = (_, options) => {
+      calls.push(options.parameters.playRate);
+      options.onComplete({ returnValue: true });
+    };
+    const changed = h.evaluate('requestNativeRate(1.5)');
+    await h.clock.tickAsync(90);
+    await changed;
+    assert.equal(target.playbackRate, 1.5);
+    assert.deepEqual(calls, []);
+    Object.defineProperty(target, 'mediaId', { value: 'ready' });
+    target.dispatchEvent(new h.w.Event('playing'));
+    await h.clock.tickAsync(90);
+    assert.deepEqual(calls, [1.5]);
+  } finally {
+    h.close();
+  }
+});
+
+test('过期的倍速设置不能关闭后开的菜单或覆盖后续选择', async () => {
+  const h = ui();
+  try {
+    prepare(h);
+    h.evaluate(
+      'window.pending=[];requestNativeRate=rate=>new Promise(resolve=>{playbackRate=rate;window.pending.push(resolve)});speedPanel()',
+    );
+    const first = h.w.document.querySelector('[data-speed="1.5"]').onclick();
+    const second = h.w.document.querySelector('[data-speed="2"]').onclick();
+    h.w.pending[0]();
+    await first;
+    assert.equal(h.w.localStorage.getItem('fntv.speed'), null);
+    assert.equal(h.evaluate('dialog.hidden'), false);
+    h.evaluate("panel('其他菜单','<button>菜单操作</button>')");
+    h.w.pending[1]();
+    await second;
+    assert.equal(h.w.localStorage.getItem('fntv.speed'), '2');
+    assert.equal(h.evaluate('dialog.hidden'), false);
+  } finally {
+    h.close();
+  }
+});
+
 test('原生倍速无响应时限时结束并恢复 1×', async () => {
   const h = ui();
   try {

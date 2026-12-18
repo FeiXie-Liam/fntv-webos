@@ -932,6 +932,68 @@ h2 {
 }
 
 /* Login & Settings */
+.resumeChoice {
+  position: absolute;
+  top: 15%;
+  left: 4%;
+  z-index: 42;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 18px 24px;
+  border: 1px solid rgba(255, 255, 255, 0.23);
+  border-radius: 24px;
+  background: rgba(11, 18, 30, 0.94);
+  box-shadow: 0 12px 42px rgba(0, 0, 0, 0.36);
+  color: #fff;
+  font-size: 25px;
+}
+.resumeChoice b {
+  font-variant-numeric: tabular-nums;
+  margin-left: 6px;
+}
+.resumeChoice small {
+  font-size: 20px;
+  margin-left: 6px;
+}
+.resumeChoice button:focus {
+  outline: 4px solid #fff;
+  outline-offset: 4px;
+}
+.serverDiscovery {
+  padding: 12px 18px;
+  margin: 12px 0;
+  background: rgba(70, 143, 226, 0.12);
+  border-radius: 18px;
+}
+.serverDiscovery > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.serverDiscovery .help {
+  margin: 6px 0;
+  font-size: 19px;
+}
+.serverDiscovery button {
+  font-size: 20px;
+  padding: 10px 15px;
+}
+.serverDiscovery .discoveredServers {
+  align-items: stretch;
+  flex-direction: column;
+}
+.discoveredServers button {
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.loginSources {
+  min-width: 0;
+  grid-column: 1;
+  padding-top: 16px;
+}
 .login {
   max-width: 740px;
   margin: 34px auto;
@@ -988,6 +1050,49 @@ h2 {
 .login .primary {
   width: 100%;
   padding: 16px 28px;
+}
+@media (min-width: 1160px) {
+  .login {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    grid-template-rows: auto auto auto 1fr;
+    column-gap: 52px;
+    max-width: 1410px;
+    margin: 18px auto;
+    padding: 32px 48px;
+  }
+  .loginLogo,
+  .login h1,
+  .login > .help {
+    grid-column: 1;
+    margin-bottom: 8px;
+  }
+  .loginLogo {
+    width: 76px;
+    height: 76px;
+  }
+  #login {
+    grid-column: 2;
+    grid-row: 1 / 5;
+    min-width: 0;
+  }
+  .login label {
+    margin: 12px 0 5px;
+  }
+  .login input {
+    padding: 12px 16px;
+  }
+  .login .help {
+    font-size: 19px;
+    margin: 10px 0;
+  }
+  .login .row {
+    margin-top: 14px;
+  }
+  .loginSources h2 {
+    font-size: 24px;
+    margin: 24px 0 0;
+  }
 }
 
 .settingsGrid {
@@ -1080,6 +1185,9 @@ h2 {
 }
 
 .fileRow {
+  display: block;
+  text-align: left;
+  width: 100%;
   padding: 20px 26px;
   background: rgba(16, 21, 32, 0.9);
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -1088,6 +1196,25 @@ h2 {
   word-break: break-all;
 }
 
+.sourceChoice {
+  overflow-wrap: anywhere;
+  font-size: 21px;
+}
+.sourceName,
+.sourceChoice small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 18px;
+  color: var(--text-secondary);
+  margin: 6px 0;
+}
+.sourceChoice small:first-child {
+  color: var(--brand-amber);
+  margin-top: 0;
+}
 .fileRow b {
   font-size: 23px;
   color: var(--text-primary);
@@ -1372,6 +1499,95 @@ video {
     0 2px 6px rgba(0, 0, 0, 0.95),
     0 0 14px rgba(0, 0, 0, 0.85);
   pointer-events: none;
+}
+
+#bitmapSubtitles {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.assSubtitles {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+#subtitles.subtitleBackground:not(:empty) {
+  background: rgba(8, 11, 18, 0.78);
+  padding: 10px 24px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.viewingField {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0;
+  font-size: 18px;
+  color: var(--text-secondary);
+}
+
+.viewingField > span {
+  font-weight: 600;
+  color: rgba(246, 248, 252, 0.88);
+}
+
+.viewingField select,
+.viewingField input {
+  width: 100%;
+  padding: 12px 16px;
+  font-size: 20px;
+  color: #ffffff;
+  background: rgba(18, 24, 36, 0.94);
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+}
+
+.viewingField select:focus,
+.viewingField input:focus {
+  outline: none;
+  border-color: #ffffff;
+  box-shadow: var(--focus-ring);
+}
+
+.viewingFieldGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  margin: 8px 0;
+}
+
+.viewingFieldGrid .viewingField {
+  margin: 0;
+}
+
+.login [data-connection] {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+  padding: 14px 18px;
+  font-size: 20px;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.login [data-forget-connection] {
+  flex: 0 0 auto;
+  padding: 14px 18px;
+  font-size: 19px;
+  color: #ffb4a2;
+  background: rgba(255, 77, 28, 0.12);
+  border-color: rgba(255, 77, 28, 0.28);
 }
 
 #hud {
@@ -1670,6 +1886,39 @@ video {
   color: #ffffff;
   font-weight: 600;
 }
+#seekThumbnail {
+  position: fixed;
+  bottom: 266px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 344px;
+  border: 2px solid rgba(255, 159, 28, 0.68);
+  border-radius: 16px;
+  overflow: hidden;
+  background: #080b11;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.78);
+  contain: layout style paint;
+  z-index: 60;
+  pointer-events: none;
+}
+#seekThumbnail canvas {
+  display: block;
+  width: 340px;
+  height: 191px;
+  background: #0b0f18;
+}
+#seekThumbnail span {
+  display: block;
+  text-align: center;
+  padding: 8px 12px;
+  font-size: 19px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+  background: linear-gradient(180deg, rgba(12, 16, 24, 0.92), rgba(8, 11, 18, 0.98));
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
 
 /* Player Right Glass Drawer & Theater Episode Modal */
 @keyframes drawerIn {
@@ -1843,4 +2092,252 @@ video {
     0 16px 36px rgba(0, 0, 0, 0.68);
   contain: layout style paint;
   z-index: 90;
+}
+#controls .iconControl.isFeatureOn {
+  border-color: rgba(255, 159, 28, 0.68);
+  color: #ffcf87;
+}
+
+#controls .iconControl.isFeatureOn::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--brand-amber);
+}
+
+#danmakuCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.panel .help {
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  margin: 0 0 12px;
+}
+
+.panelSection {
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+  padding: 14px 16px;
+  margin: 12px 0;
+}
+
+.panelSectionTitle {
+  margin: 0 0 10px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--brand-amber);
+}
+
+.panelStatusCard {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  padding: 14px 16px;
+  margin: 0 0 12px;
+}
+
+.panelStatusTitle {
+  margin: 0 0 4px;
+  font-size: 19px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.panelStatusMeta {
+  margin: 0;
+  font-size: 16px;
+  color: var(--text-secondary);
+}
+
+.panelActionGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 10px 0;
+}
+
+.panelActionGrid button {
+  width: 100%;
+  padding: 13px 14px;
+  font-size: 18px;
+  font-weight: 600;
+  border-radius: 12px;
+  text-align: center;
+}
+
+.panel .panelFullBtn {
+  display: block;
+  width: 100%;
+  margin: 10px 0;
+  padding: 14px 18px;
+  font-size: 20px;
+  font-weight: 700;
+  text-align: center;
+  border-radius: 14px;
+}
+
+.panel .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+}
+
+.panel .row button {
+  padding: 11px 14px;
+  font-size: 18px;
+  border-radius: 12px;
+}
+
+.panelValueBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 17px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #ffcf87;
+  background: rgba(255, 159, 28, 0.14);
+  border: 1px solid rgba(255, 159, 28, 0.34);
+}
+
+.panel .diag {
+  font-size: 15px;
+  line-height: 1.5;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgba(6, 9, 15, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  max-height: 52vh;
+  overflow: auto;
+}
+
+.subtitleSearchMeta {
+  display: block;
+  margin-top: 6px;
+  color: var(--text-secondary);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.subtitleBrowserPath {
+  overflow-wrap: anywhere;
+  color: #ffcf87;
+  font-size: 17px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  margin: 0 0 12px;
+}
+
+.certificateDetails dt {
+  margin-top: 14px;
+  color: var(--text-secondary);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.certificatePanel {
+  width: 960px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.certificatePanel .panelBody {
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+}
+
+.certificatePanel .panelFooter {
+  flex-shrink: 0;
+  margin-top: 0;
+}
+
+.certificatePanel .certificateNavigation {
+  flex-shrink: 0;
+  margin: 12px 0;
+  font-size: 18px;
+  color: var(--text-muted);
+}
+
+.certificatePanel .certificateDetails {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 14px 18px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+  padding: 18px 20px;
+  margin: 14px 0;
+}
+
+.certificatePanel .certificateDetails dt,
+.certificatePanel .certificateDetails dd {
+  margin: 0;
+}
+
+.certificateDetails dd {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+  font-size: 20px;
+  color: #ffffff;
+}
+
+.certificateFingerprint {
+  font-family: monospace;
+  font-size: 20px;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(6, 9, 15, 0.85);
+  border: 1px solid rgba(255, 159, 28, 0.28);
+  color: #ffcf87;
+}
+
+.chapterChoice {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  text-align: left;
+}
+
+.chapterChoice[aria-current='true'] {
+  background: rgba(255, 159, 28, 0.14);
+  border-color: rgba(255, 159, 28, 0.52);
+}
+
+.chapterChoice span:first-child {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffcf87;
+  font-size: 17px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.chapterChoice span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 19px;
+  font-weight: 600;
 }

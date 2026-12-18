@@ -2,17 +2,24 @@
 // Shared, bounded episode browser for detail pages and the player.
 const episodeCache = new Map();
 const asList = (r) => (Array.isArray(r) ? r : r?.list || []);
+function episodeCacheKey(guid) {
+  return state.base + ':' + state.token + ':' + guid;
+}
 async function seasonEpisodes(guid) {
-  const cached = episodeCache.get(guid);
+  const key = episodeCacheKey(guid);
+  const cached = episodeCache.get(key);
   if (cached && Date.now() - cached.at < 30000) return cached.list;
   const list = asList(await api('episode/list/' + guid)).sort(
     (a, b) => Number(a.episode_number) - Number(b.episode_number),
   );
-  episodeCache.set(guid, { at: Date.now(), list });
+  episodeCache.set(key, { at: Date.now(), list });
+  while (episodeCache.size > 32) episodeCache.delete(episodeCache.keys().next().value);
   return list;
 }
 function historyKey(guid) {
-  return 'fntv.history.' + state.base + '.' + guid;
+  return typeof viewingKey === 'function'
+    ? viewingKey('history.' + guid)
+    : 'fntv.history.' + state.base + '.' + guid;
 }
 function readLocalHistory(guid) {
   try {
@@ -243,7 +250,7 @@ function createEpisodeNavigator(host, options) {
       render();
       return;
     }
-    const cached = episodeCache.get(guid);
+    const cached = episodeCache.get(episodeCacheKey(guid));
     if (!cached || Date.now() - cached.at >= 30000) {
       renderedSeasonKey = '';
       host.innerHTML = '<p class="empty">正在加载剧集…</p>';

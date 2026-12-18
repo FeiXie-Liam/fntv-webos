@@ -144,14 +144,108 @@ class IndexedAudioSource {
     this.client?.close();
   }
 }
+// Keep compressed audio moving out of the shared MKV cache while the previous batch
+// is decoded and time-stretched. Only the small selected audio payloads cross
+// the worker boundary. Video and other tracks stay with the original Input.
+async function* sharedAudioSamples(track, start, source, stats, codec, depth) {
+  const client = (source.client = new LocalAudioDecoderClient());
+  const sink = new Mediabunny.EncodedPacketSink(track);
+  const from = Math.max(0, start - 0.15);
+  const pending = [];
+  let done = false;
+  try {
+    const [first] = await Promise.all([
+      sink.getPacket(from).then((packet) => packet || sink.getFirstPacket()),
+      track.getDecoderConfig().then((config) => {
+        if (source.closed) throw Error('音频读取已取消');
+        if (!config) throw Error('音频解码参数缺失');
+        return client.init(codec, config);
+      }),
+    ]);
+    if (source.closed) return;
+    if (!first) throw Error('音轨为空');
+    const packets = (source.packets = sink.packets(first));
+    async function batch() {
+      if (done || source.closed) return {};
+      const group = [];
+      let bytes = 0;
+      while (!source.closed && group.length < 16 && bytes < 256 * 1024) {
+        const result = await packets.next();
+        if (source.closed) return {};
+        if (result.done) {
+          done = true;
+          break;
+        }
+        const packet = result.value;
+        if (packet.data.length > 4 * 1024 * 1024) throw Error('音频包过大');
+        group.push({ timestamp: packet.timestamp, data: packet.data.slice().buffer });
+        bytes += packet.data.length;
+        if (packet.timestamp - group[0].timestamp >= 0.115) break;
+      }
+      if (source.closed) return {};
+      const counter = codec + 'Batches';
+      stats[counter] = (stats[counter] || 0) + 1;
+      return {
+        decoded: client.decode(group, done).then(
+          (frames) => ({ frames }),
+          (error) => ({ error }),
+        ),
+      };
+    }
+    // Serialise demux only. Up to three batches can be in flight in total.
+    let tail = Promise.resolve();
+    const queue = () => {
+      tail = tail.then(batch).catch((error) => {
+        done = true;
+        return { error };
+      });
+      pending.push(tail);
+    };
+    const refill = () => {
+      const target = depth();
+      stats.batchDepth = target;
+      while (!done && pending.length < target) queue();
+    };
+    refill();
+    while (pending.length && !source.closed) {
+      const item = await pending.shift();
+      if (source.closed) return;
+      if (item.error) throw item.error;
+      if (!item.decoded) break;
+      const { frames, error } = await item.decoded;
+      if (source.closed) return;
+      if (error) throw error;
+      refill();
+      for (const frame of frames) {
+        if (source.closed) return;
+        yield new Mediabunny.AudioSample({
+          data: frame.data,
+          format: 'f32',
+          numberOfChannels: 2,
+          sampleRate: 48000,
+          timestamp: frame.timestamp,
+        });
+      }
+    }
+  } finally {
+    source.stopDecoder();
+  }
+}
 async function openLocalAudioSamples(p, start, register) {
   const shared = p.sharedDemux;
   if (shared) {
     let iterator = null;
     const source = {
       closed: false,
+      stopDecoder() {
+        this.packets?.return().catch(() => {});
+        this.packets = null;
+        this.client?.close();
+        this.client = null;
+      },
       dispose() {
         this.closed = true;
+        this.stopDecoder();
         iterator?.return().catch(() => {});
       },
     };
@@ -163,6 +257,18 @@ async function openLocalAudioSamples(p, start, register) {
       index = list.findIndex((a) => a.guid === p.audioGuid),
       track = tracks[Math.max(0, index)];
     if (!track) throw Error('未找到所选音轨');
+    const codec = indexedAudioCodec(list[index]?.codec_name);
+    if (
+      codec &&
+      typeof track.getCodec === 'function' &&
+      indexedAudioCodec(await track.getCodec()) === codec
+    ) {
+      if (source.closed) throw Error('音频读取已取消');
+      const owner = shared.owner;
+      const depth = () => owner.budget.batchDepth(owner.transition?.rate ?? owner.rate);
+      iterator = sharedAudioSamples(track, start, source, p.audioStats || {}, codec, depth);
+      return { input: source, iterator, reader: 'shared-' + codec };
+    }
     iterator = new Mediabunny.AudioSampleSink(track).samples(Math.max(0, start - 0.15));
     return { input: source, iterator, reader: 'shared-container' };
   }

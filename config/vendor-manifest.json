@@ -29,6 +29,18 @@
       "version": "7.1.4",
       "license": "LGPL-2.1-or-later",
       "url": "https://www.ffmpeg.org/releases/ffmpeg-7.1.4.tar.xz"
+    },
+    {
+      "name": "libass WASM",
+      "version": "4.1.0",
+      "license": "LGPL-2.1-or-later AND FTL AND MIT AND MIT-Modern-Variant AND ISC AND NTP AND Zlib AND BSL-1.0",
+      "url": "https://github.com/libass/JavascriptSubtitlesOctopus/releases/tag/4.1.0"
+    },
+    {
+      "name": "Noto Sans CJK SC",
+      "version": "2.004",
+      "license": "OFL-1.1",
+      "url": "https://github.com/notofonts/noto-cjk/tree/523d033d6cb47f4a80c58a35753646f5c3608a78"
     }
   ],
   "files": [
@@ -145,6 +157,114 @@
       "target": "build/tv/vendor/audio-decoder/README.md",
       "component": "FFmpeg 音频 WASM",
       "sha256": "fc5bf54e0d640519a9bbf302b855cfd9710c75390fb6da226f1b03af53339a3c"
+    },
+    {
+      "source": "third_party/libass-wasm/subtitles-octopus.js",
+      "target": "build/tv/vendor/libass/subtitles-octopus.js",
+      "component": "libass WASM",
+      "sha256": "34529687bafd19622763e0cc57749c51d64d47dd898ad898f48ce502cb89f25b"
+    },
+    {
+      "source": "third_party/libass-wasm/subtitles-octopus-worker.js",
+      "target": "build/tv/vendor/libass/subtitles-octopus-worker.js",
+      "component": "libass WASM",
+      "sha256": "f95f2186c6ea37701cd2badb65568d3e501404deaab7e8460722435cd37f8d56"
+    },
+    {
+      "source": "third_party/libass-wasm/subtitles-octopus-worker.wasm",
+      "target": "build/tv/vendor/libass/subtitles-octopus-worker.wasm",
+      "component": "libass WASM",
+      "sha256": "62892886b4a75dbc6a92e12fcd794c7ddaf95f395e09d4a75612c572612f42a9"
+    },
+    {
+      "source": "third_party/libass-wasm/COPYRIGHT",
+      "target": "build/tv/vendor/libass/COPYRIGHT",
+      "component": "libass WASM",
+      "sha256": "1272d301a909929c5ba3e64f54f208f07f93b1764dbee783e180a8d296923e79"
+    },
+    {
+      "source": "third_party/libass-wasm/LICENSE.txt",
+      "target": "build/tv/vendor/libass/LICENSE.txt",
+      "component": "libass WASM",
+      "sha256": "352fbab9abdf49eff4cb1bb010fe307022dc3f05a4d821afe1d2ebdc0e3db10e"
+    },
+    {
+      "source": "third_party/libass-wasm/libass-wasm-4.1.0.tgz",
+      "target": "build/tv/vendor/libass/libass-wasm-4.1.0.tgz",
+      "component": "libass WASM",
+      "sha256": "79129acd3465ca50413903c7e04efdc6b0c503bfdad25af3c5fd8146e432791f"
+    },
+    {
+      "source": "third_party/libass-wasm/sources.json",
+      "target": "build/tv/vendor/libass/sources.json",
+      "component": "libass WASM",
+      "sha256": "e3a59d84cf43e10309d4176bc4de671303bf1263d755d6ffaa3a424fb31d3485"
+    },
+    {
+      "source": "third_party/libass-wasm/README.md",
+      "target": "build/tv/vendor/libass/README.md",
+      "component": "libass WASM",
+      "sha256": "618a8e62d88754972d0fc36bebada840d1fe84a2b28f825f2c24d8b8d9a3cf1c"
+    },
+    {
+      "source": "third_party/libass-wasm/octopus-source.tgz",
+      "target": "build/tv/vendor/libass/octopus-source.tgz",
+      "component": "libass WASM",
+      "sha256": "70a3faa9f244c0c197bf0aae12fd9a3ebcf584413f371dd8b7cb8dc38217e460"
+    },
+    {
+      "source": "third_party/libass-wasm/libass-source.tgz",
+      "target": "build/tv/vendor/libass/libass-source.tgz",
+      "component": "libass WASM",
+      "sha256": "f4fb6f20e644d0d26eac404d8baea5d2fdb9f0f74bae38d81a37e77a5616349e"
+    },
+    {
+      "source": "third_party/libass-wasm/brotli-source.tgz",
+      "target": "build/tv/vendor/libass/brotli-source.tgz",
+      "component": "libass WASM",
+      "sha256": "280a7d0963ff6302f003c0bb4f414405924e1393ca70d5c61cc30d98ddaf2f49"
+    },
+    {
+      "source": "third_party/libass-wasm/expat-source.tgz",
+      "target": "build/tv/vendor/libass/expat-source.tgz",
+      "component": "libass WASM",
+      "sha256": "81e02291cffb1cbba6669886b9943fa9c61bcdaac577017638737c19f35a0d0b"
+    },
+    {
+      "source": "third_party/libass-wasm/fontconfig-source.tgz",
+      "target": "build/tv/vendor/libass/fontconfig-source.tgz",
+      "component": "libass WASM",
+      "sha256": "a7d682fe36183a70f222da0667d91f48c236d0dfae6f70ba22e519f8b31ca326"
+    },
+    {
+      "source": "third_party/libass-wasm/freetype-source.tgz",
+      "target": "build/tv/vendor/libass/freetype-source.tgz",
+      "component": "libass WASM",
+      "sha256": "1de6abbd7d2d0605cbf9eac8002ac481392e90cf1f491b6c16f56b88fa3bb58a"
+    },
+    {
+      "source": "third_party/libass-wasm/fribidi-source.tgz",
+      "target": "build/tv/vendor/libass/fribidi-source.tgz",
+      "component": "libass WASM",
+      "sha256": "7920b7d33f1e3945134745a8c665ca5bc748b9d907b3a03b1a6d481a77c0ae7f"
+    },
+    {
+      "source": "third_party/libass-wasm/harfbuzz-source.tgz",
+      "target": "build/tv/vendor/libass/harfbuzz-source.tgz",
+      "component": "libass WASM",
+      "sha256": "b2ae80dedff4fb9d3d24d41b1810ed372ce87a6a55d144b43765a37b80d9ef39"
+    },
+    {
+      "source": "third_party/libass-wasm/NotoSansCJKsc-Regular.otf",
+      "target": "build/tv/vendor/libass/NotoSansCJKsc-Regular.otf",
+      "component": "Noto Sans CJK SC",
+      "sha256": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b"
+    },
+    {
+      "source": "third_party/libass-wasm/NOTO-LICENSE.txt",
+      "target": "build/tv/vendor/libass/NOTO-LICENSE.txt",
+      "component": "Noto Sans CJK SC",
+      "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2"
     }
   ]
 }

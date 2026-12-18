@@ -2,7 +2,7 @@
 let nativeAudioBridge = null;
 function needsLocalAudio(p) {
   const audio = p?.streams.audio_streams.find((a) => a.guid === p.audioGuid);
-  return /^(dts|truehd)$/i.test(audio?.codec_name || '');
+  return ['dts', 'truehd', 'mlp'].includes(indexedAudioCodec(audio?.codec_name));
 }
 function attachLocalAudio(p, start = p.loaded ? nativeVideo.currentTime : p.start || 0) {
   if (!needsLocalAudio(p)) return;

@@ -31,6 +31,19 @@ const components = [
     license: 'LGPL-2.1-or-later',
     url: 'https://www.ffmpeg.org/releases/ffmpeg-7.1.4.tar.xz',
   },
+  {
+    name: 'libass WASM',
+    version: '4.1.0',
+    license:
+      'LGPL-2.1-or-later AND FTL AND MIT AND MIT-Modern-Variant AND ISC AND NTP AND Zlib AND BSL-1.0',
+    url: 'https://github.com/libass/JavascriptSubtitlesOctopus/releases/tag/4.1.0',
+  },
+  {
+    name: 'Noto Sans CJK SC',
+    version: '2.004',
+    license: 'OFL-1.1',
+    url: 'https://github.com/notofonts/noto-cjk/tree/523d033d6cb47f4a80c58a35753646f5c3608a78',
+  },
 ];
 const mappings = [
   ['third_party/crypto-js/crypto-js.js', 'crypto-js.js', 'CryptoJS'],
@@ -69,6 +82,29 @@ const mappings = [
     'FFmpeg 音频 WASM',
   ]),
   ['packages/audio-decoder/README.md', 'vendor/audio-decoder/README.md', 'FFmpeg 音频 WASM'],
+  ...[
+    'subtitles-octopus.js',
+    'subtitles-octopus-worker.js',
+    'subtitles-octopus-worker.wasm',
+    'COPYRIGHT',
+    'LICENSE.txt',
+    'libass-wasm-4.1.0.tgz',
+    'sources.json',
+    'README.md',
+    'octopus-source.tgz',
+    'libass-source.tgz',
+    'brotli-source.tgz',
+    'expat-source.tgz',
+    'fontconfig-source.tgz',
+    'freetype-source.tgz',
+    'fribidi-source.tgz',
+    'harfbuzz-source.tgz',
+  ].map((name) => [`third_party/libass-wasm/${name}`, `vendor/libass/${name}`, 'libass WASM']),
+  ...['NotoSansCJKsc-Regular.otf', 'NOTO-LICENSE.txt'].map((name) => [
+    `third_party/libass-wasm/${name}`,
+    `vendor/libass/${name}`,
+    'Noto Sans CJK SC',
+  ]),
 ];
 const files = await Promise.all(
   mappings.map(async ([source, target, component]) => ({
