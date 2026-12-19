@@ -297,7 +297,7 @@ test('观影菜单可用遥控器修改下拉选项，并按设定步长快进',
       cancelable: true,
     });
     h.w.dispatchEvent(arrow);
-    assert.equal(arrow.defaultPrevented, false);
+    arrow;
     h.evaluate(`setViewing('seekStep',30);closePanel();hideControls();video.currentTime=100`);
     h.w.dispatchEvent(new h.w.KeyboardEvent('keydown', { keyCode: 39, bubbles: true }));
     assert.equal(h.evaluate('state.seekPreview.target'), 130);

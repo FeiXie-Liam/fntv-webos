@@ -627,7 +627,7 @@ service.register('status', (m) =>
     requests,
     audioBytes,
     audioRequests,
-    build: '0.8.0',
+    build: '0.8.1',
     certificateError: activeNasConnection?.certificateError || null,
   }),
 );

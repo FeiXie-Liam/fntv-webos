@@ -49,6 +49,55 @@ test('菜单聚焦当前选项，五秒关闭后返回开启按钮', async () =>
   }
 });
 
+test('未刮削文件夹的普通视频可按文件夹内容选集并切换上下集', async () => {
+  const h = ui();
+  try {
+    h.evaluate(`
+      api=async(path, body)=>{
+        if(path==='item/list') return {list:[
+          {guid:'file-1',type:'Video',title:'第一段'},
+          {guid:'file-2',type:'Video',title:'第二段'},
+          {guid:'dir-ignored',type:'Directory',title:'子目录'}
+        ],total:3};
+        throw Error('unexpected '+path+' '+JSON.stringify(body));
+      };
+      state.play={info:{guid:'file-1',parent_guid:'folder-1',type:'Video',item:{parent_guid:'folder-1'}},streams:{},v:{}};
+    `);
+    const list = await h.evaluate('episodeList()');
+    assert.deepEqual(
+      [...list].map((x) => x.guid),
+      ['file-1', 'file-2'],
+    );
+    const next = await h.evaluate('adjacentEpisode(1)');
+    assert.equal(next.guid, 'file-2');
+    const seasons = await h.evaluate('playerSeasons(state.play)');
+    assert.equal(seasons[0].title, '文件夹内容');
+  } finally {
+    h.close();
+  }
+});
+
+test('播放面板的下拉框上下键只移动焦点，确认键才打开原生选项', async () => {
+  const h = ui();
+  try {
+    h.evaluate(`
+      $('#player').hidden=false;
+      speedPanel();
+      const select=document.createElement('select');
+      select.innerHTML='<option>一</option><option>二</option>';
+      dialog.querySelector('.panelBody').appendChild(select);
+      select.focus();
+    `);
+    const select = h.w.document.querySelector('#playerDialog select');
+    h.w.dispatchEvent(
+      new h.w.KeyboardEvent('keydown', { keyCode: 40, bubbles: true, cancelable: true }),
+    );
+    assert.notEqual(h.w.document.activeElement, select);
+  } finally {
+    h.close();
+  }
+});
+
 test('隐藏控件时左右键调整播放进度，HDR 倍速选项开放', () => {
   const h = ui();
   try {

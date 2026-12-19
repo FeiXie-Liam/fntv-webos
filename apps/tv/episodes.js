@@ -16,6 +16,31 @@ async function seasonEpisodes(guid) {
   while (episodeCache.size > 32) episodeCache.delete(episodeCache.keys().next().value);
   return list;
 }
+// Un-scraped folders have no TV/Season/Episode records. Treat their direct
+// playable children as an ordered episode sequence so the player can offer
+// the same next/previous and selection controls as a scraped series.
+async function folderEpisodes(guid) {
+  const key = episodeCacheKey('folder:' + guid);
+  const cached = episodeCache.get(key);
+  if (cached && Date.now() - cached.at < 30000) return cached.list;
+  const data = await api('item/list', {
+    parent_guid: guid,
+    page: 1,
+    page_size: 200,
+    sort_column: 'title',
+    sort_type: 'ASC',
+  });
+  const list = asList(data)
+    .filter((item) => item && item.type !== 'Directory' && item.guid)
+    .map((item, index) => ({
+      ...item,
+      episode_number: item.episode_number ?? index + 1,
+      title: item.title || item.name || '未命名视频',
+    }));
+  episodeCache.set(key, { at: Date.now(), list });
+  while (episodeCache.size > 32) episodeCache.delete(episodeCache.keys().next().value);
+  return list;
+}
 function historyKey(guid) {
   return typeof viewingKey === 'function'
     ? viewingKey('history.' + guid)
@@ -54,7 +79,8 @@ function createEpisodeNavigator(host, options) {
     selected = options.selectedGuid || '',
     group = 0;
   const size = 30,
-    seasons = options.seasons;
+    seasons = options.seasons || [],
+    loadEpisodes = options.loadEpisodes || seasonEpisodes;
   function valid() {
     return !disposed && host.isConnected;
   }
@@ -255,7 +281,7 @@ function createEpisodeNavigator(host, options) {
       renderedSeasonKey = '';
       host.innerHTML = '<p class="empty">正在加载剧集…</p>';
     }
-    const list = await seasonEpisodes(guid);
+    const list = await loadEpisodes(guid);
     if (request !== generation || !valid()) return;
     episodes = list;
     const i = episodes.findIndex((e) => e.guid === selected);

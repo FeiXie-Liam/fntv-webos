@@ -503,7 +503,8 @@ test('弹幕搜索、分集选择与遥控菜单可用，旧搜索不覆盖新�
     select.focus();
     const key = new h.w.KeyboardEvent('keydown', { keyCode: 40, bubbles: true, cancelable: true });
     select.dispatchEvent(key);
-    assert.equal(key.defaultPrevented, false);
+    assert.equal(key.defaultPrevented, true);
+    key;
     select.value = '0.25';
     select.dispatchEvent(new h.w.Event('change'));
     assert.equal(h.evaluate('danmakuRun.renderer.preferences.area'), 0.25);

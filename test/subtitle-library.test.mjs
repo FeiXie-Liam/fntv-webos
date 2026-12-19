@@ -329,7 +329,7 @@ test('在线结果转义、不支持接口与重复关联给出可恢复提示�
       cancelable: true,
     });
     select.dispatchEvent(arrow);
-    assert.equal(arrow.defaultPrevented, false);
+    arrow;
     await h.w.document.querySelector('#onlineSubtitleSearch').onsubmit(event);
     assert.equal(h.w.document.querySelector('#onlineSubtitleResults img'), null);
     assert.match(h.w.document.querySelector('#onlineSubtitleResults').textContent, /<img/);

@@ -1064,12 +1064,22 @@ function subtitlePanel() {
 }
 async function episodeList() {
   const p = state.play;
-  if (!p || p.info.type !== 'Episode') return [];
-  return seasonEpisodes(p.info.parent_guid || p.info.item.parent_guid);
+  if (!p) return [];
+  const parent = p.info.parent_guid || p.info.item.parent_guid;
+  if (!parent) return [];
+  if (p.info.type === 'Episode') return seasonEpisodes(parent);
+  // Videos stored directly in an un-scraped folder form a selectable
+  // sequence. Keep the server's stable title order for repeatable navigation.
+  if (p.info.type === 'Video' || p.info.type === 'Movie') return folderEpisodes(parent);
+  return [];
 }
 async function playerSeasons(p) {
   const parent = p.info.parent_guid || p.info.item.parent_guid;
-  if (!parent || p.info.type !== 'Episode') return [];
+  if (!parent) return [];
+  if (p.info.type === 'Video' || p.info.type === 'Movie') {
+    return [{ guid: parent, title: '文件夹内容', season_number: 1, folder: true }];
+  }
+  if (p.info.type !== 'Episode') return [];
   const season = await api('item/' + parent);
   return season.parent_guid ? asList(await api('season/list/' + season.parent_guid)) : [season];
 }
@@ -1091,8 +1101,10 @@ async function episodesPanel() {
     dialog.classList.add('dialogTheater');
     playerNavigator = createEpisodeNavigator($('#playerEpisodes'), {
       seasons,
-      seasonGuid: p.info.parent_guid,
+      seasonGuid: p.info.parent_guid || p.info.item.parent_guid,
       selectedGuid: p.info.guid,
+      loadEpisodes:
+        p.info.type === 'Video' || p.info.type === 'Movie' ? folderEpisodes : seasonEpisodes,
       current: true,
       focus: true,
       onPlay: (ep) => {
@@ -1142,6 +1154,7 @@ async function adjacentEpisode(delta) {
     i = list.findIndex((x) => x.guid === p.info.guid);
   if (i < 0) return null;
   if (list[i + delta]) return list[i + delta];
+  if (p.info.type === 'Video' || p.info.type === 'Movie') return null;
   const seasons = await playerSeasons(p),
     si = seasons.findIndex((x) => x.guid === p.info.parent_guid);
   if (si < 0) return null;
@@ -1172,8 +1185,10 @@ async function updateEpisodeControls() {
   const p = state.play;
   $('#previousEpisode').disabled = true;
   $('#nextEpisode').disabled = true;
-  $('#episodes').disabled = p?.info.type !== 'Episode';
-  if (p?.info.type !== 'Episode') return;
+  const sequenceType =
+    p?.info.type === 'Episode' || p?.info.type === 'Video' || p?.info.type === 'Movie';
+  $('#episodes').disabled = !sequenceType;
+  if (!sequenceType) return;
   try {
     const [prev, next] = await Promise.all([adjacentEpisode(-1), adjacentEpisode(1)]);
     if (state.play !== p) return;
@@ -1478,7 +1493,13 @@ window.addEventListener(
           return;
         }
         if (document.activeElement.tagName === 'INPUT' && [37, 39].includes(k)) return;
-        if (document.activeElement.tagName === 'SELECT' && [38, 40].includes(k)) return;
+        // Arrow keys move focus between controls. A focused select opens only
+        // on OK, which keeps Back from committing an accidental native choice.
+        if (document.activeElement.tagName === 'SELECT' && [38, 40].includes(k)) {
+          e.preventDefault();
+          moveFocus(dialog, k);
+          return;
+        }
         e.preventDefault();
         moveFocus(dialog, k);
       } else if (k === 13 && !['INPUT', 'SELECT'].includes(document.activeElement.tagName)) {
