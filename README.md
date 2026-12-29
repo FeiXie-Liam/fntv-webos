@@ -349,3 +349,4 @@ pnpm device:launch <设备名>
 - 本项目自有代码采用 [MIT License](LICENSE) 开源。
 - 第三方组件及其对应上游源码和许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 [apps/tv/THIRD_PARTY_NOTICES.md](apps/tv/THIRD_PARTY_NOTICES.md)。
 
+</div>
